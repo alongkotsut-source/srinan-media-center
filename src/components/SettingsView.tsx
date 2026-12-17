@@ -31,15 +31,15 @@ import defaultHeroStudioImage from '../assets/images/hero_media_studio_179752110
 interface SettingsViewProps {
   settings: SystemSettings;
   currentUserEmail: string;
-  onSaveSettings: (next: SystemSettings) => void | Promise<void>;
+  onSaveSettings: (next: SystemSettings) => boolean | void | Promise<boolean | void>;
   onSyncAccountRole: (
     nextSettings: SystemSettings,
     account: AuthorizedAccount
-  ) => void | Promise<void>;
+  ) => boolean | void | Promise<boolean | void>;
   onRemoveAccountRole: (
     nextSettings: SystemSettings,
     removedEmail: string
-  ) => void | Promise<void>;
+  ) => boolean | void | Promise<boolean | void>;
   onClearAllOperationalData: () => void | Promise<void>;
   isClearingData?: boolean;
 }
@@ -154,7 +154,7 @@ export function SettingsView({
   };
 
   // --- Academic Year handlers ---
-  const handleAddAcademicYear = () => {
+  const handleAddAcademicYear = async () => {
     const cleaned = newYearInput.trim();
     if (!validateAcademicYear(cleaned)) {
       setYearError('กรุณากรอกปีการศึกษาเป็นตัวเลข พ.ศ. 4 หลัก (เช่น 2570)');
@@ -167,25 +167,36 @@ export function SettingsView({
     const nextYears = [...draft.academicYears, cleaned].sort((a, b) => b.localeCompare(a));
     const updated: SystemSettings = { ...draft, academicYears: nextYears };
     setDraft(updated);
-    onSaveSettings(updated);
-    setNewYearInput('');
     setYearError('');
-    flashSaved();
+    const ok = await onSaveSettings(updated);
+    if (ok !== false) {
+      setNewYearInput('');
+      flashSaved();
+    } else {
+      setDraft(settings);
+    }
   };
 
-  const handleSetActiveYear = (year: string) => {
+  const handleSetActiveYear = async (year: string) => {
     const updated: SystemSettings = { ...draft, activeAcademicYear: year };
     setDraft(updated);
-    onSaveSettings(updated);
-    flashSaved();
+    const ok = await onSaveSettings(updated);
+    if (ok !== false) {
+      flashSaved();
+    } else {
+      setDraft(settings);
+    }
   };
 
-  const handleRemoveAcademicYear = (year: string) => {
+  const handleRemoveAcademicYear = async (year: string) => {
     if (year === draft.activeAcademicYear || draft.academicYears.length <= 1) return;
     const nextYears = draft.academicYears.filter((y) => y !== year);
     const updated: SystemSettings = { ...draft, academicYears: nextYears };
     setDraft(updated);
-    onSaveSettings(updated);
+    const ok = await onSaveSettings(updated);
+    if (ok === false) {
+      setDraft(settings);
+    }
   };
 
   // --- Logo upload handlers ---
@@ -201,25 +212,33 @@ export function SettingsView({
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) return;
       const updated: SystemSettings = { ...draft, logoDataUrl: dataUrl };
       setDraft(updated);
-      onSaveSettings(updated);
       setLogoError('');
-      flashSaved();
+      const ok = await onSaveSettings(updated);
+      if (ok !== false) {
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
     };
     reader.readAsDataURL(file);
   };
 
-  const handleResetLogo = () => {
+  const handleResetLogo = async () => {
     const updated: SystemSettings = { ...draft, logoDataUrl: '' };
     setDraft(updated);
-    onSaveSettings(updated);
     if (fileInputRef.current) fileInputRef.current.value = '';
     setLogoError('');
-    flashSaved();
+    const ok = await onSaveSettings(updated);
+    if (ok !== false) {
+      flashSaved();
+    } else {
+      setDraft(settings);
+    }
   };
 
   // --- Landing Hero Image handlers (Upload + HTTPS URL) ---
@@ -242,8 +261,12 @@ export function SettingsView({
       setDraft(updated);
       setHeroUrlInput('');
       setHeroPreviewFailed(false);
-      await onSaveSettings(updated);
-      flashSaved();
+      const ok = await onSaveSettings(updated);
+      if (ok !== false) {
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
     } catch (err) {
       setHeroImageError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพได้');
     } finally {
@@ -266,8 +289,12 @@ export function SettingsView({
     setHeroPreviewFailed(false);
     const updated: SystemSettings = { ...draft, landingHeroImageUrl: cleaned };
     setDraft(updated);
-    await onSaveSettings(updated);
-    flashSaved();
+    const ok = await onSaveSettings(updated);
+    if (ok !== false) {
+      flashSaved();
+    } else {
+      setDraft(settings);
+    }
   };
 
   const handleResetHeroImage = async () => {
@@ -277,8 +304,12 @@ export function SettingsView({
     setHeroImageError('');
     setHeroPreviewFailed(false);
     if (heroFileInputRef.current) heroFileInputRef.current.value = '';
-    await onSaveSettings(updated);
-    flashSaved();
+    const ok = await onSaveSettings(updated);
+    if (ok !== false) {
+      flashSaved();
+    } else {
+      setDraft(settings);
+    }
   };
 
   // --- Authorized Account / Staff & Role Email handlers (strict 1 email = 1 role + instant Firestore sync) ---
@@ -321,11 +352,15 @@ export function SettingsView({
     setAccError('');
     setSyncingAccountEmail(emailClean);
     try {
-      await onSyncAccountRole(updated, created);
-      setAccName('');
-      setAccTitle('');
-      setAccEmail('');
-      flashSaved();
+      const ok = await onSyncAccountRole(updated, created);
+      if (ok !== false) {
+        setAccName('');
+        setAccTitle('');
+        setAccEmail('');
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
     } finally {
       setSyncingAccountEmail('');
     }
@@ -361,8 +396,12 @@ export function SettingsView({
     setAccError('');
     setSyncingAccountEmail(cleanEmail);
     try {
-      await onSyncAccountRole(updated, updatedAccount);
-      flashSaved();
+      const ok = await onSyncAccountRole(updated, updatedAccount);
+      if (ok !== false) {
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
     } finally {
       setSyncingAccountEmail('');
     }
@@ -385,17 +424,25 @@ export function SettingsView({
     setAccError('');
     setSyncingAccountEmail(cleanEmail);
     try {
-      await onRemoveAccountRole(updated, cleanEmail);
-      flashSaved();
+      const ok = await onRemoveAccountRole(updated, cleanEmail);
+      if (ok !== false) {
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
     } finally {
       setSyncingAccountEmail('');
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveSettings(draft);
-    flashSaved();
+    const ok = await onSaveSettings(draft);
+    if (ok !== false) {
+      flashSaved();
+    } else {
+      setDraft(settings);
+    }
   };
 
   return (

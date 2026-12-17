@@ -633,8 +633,22 @@ export default function App() {
 
   const handleFirestoreActionError = (fallbackMsg: string, error: unknown) => {
     console.error(fallbackMsg, error);
+    let deniedPath = '';
+    if (error instanceof Error) {
+      try {
+        const parsed = JSON.parse(error.message) as { path?: string };
+        if (parsed?.path) deniedPath = parsed.path;
+      } catch {
+        // Not structured JSON error
+      }
+    }
     if (isPermissionError(error)) {
-      showToast('ไม่มีสิทธิ์บันทึกข้อมูลใน Firestore กรุณาตรวจสอบ Firestore Rules และสิทธิ์บัญชี', true);
+      showToast(
+        deniedPath
+          ? `ไม่มีสิทธิ์บันทึกข้อมูลที่ ${deniedPath} ใน Firestore กรุณาอัปเดต Firestore Rules และตรวจสอบฟิลด์ role ของบัญชีนี้`
+          : 'ไม่มีสิทธิ์บันทึกข้อมูลใน Firestore กรุณาตรวจสอบ Firestore Rules และสิทธิ์บัญชี',
+        true
+      );
     } else {
       showToast(fallbackMsg, true);
     }
@@ -947,19 +961,21 @@ export default function App() {
     }
   };
 
-  const handleSaveSettings = async (next: SystemSettings) => {
+  const handleSaveSettings = async (next: SystemSettings): Promise<boolean> => {
     try {
       await saveSystemSettingsToFirestore(next);
       showToast('บันทึกการตั้งค่าระบบลง Cloud Firestore เรียบร้อยแล้ว');
+      return true;
     } catch (error) {
       handleFirestoreActionError('ไม่สามารถบันทึกการตั้งค่าระบบได้', error);
+      return false;
     }
   };
 
   const handleSyncAccountRole = async (
     nextSettings: SystemSettings,
     account: AuthorizedAccount
-  ) => {
+  ): Promise<boolean> => {
     try {
       await saveSystemSettingsToFirestore(nextSettings);
       const syncResult = await syncRoleAssignmentToFirestore(account);
@@ -967,17 +983,26 @@ export default function App() {
         showToast(
           `อัปเดตสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} ลงในฐานข้อมูลผู้ใช้เรียบร้อยแล้ว (มีผลทันที)`
         );
+      } else if (syncResult.userSyncPermissionDenied) {
+        showToast(
+          `บันทึกสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} ในระบบแล้ว (กรุณาอัปเดต Firestore Rules เพื่อให้ซิงก์ไปยังคอลเลกชัน users อัตโนมัติด้วย)`
+        );
       } else {
         showToast(
           `บันทึกสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} แล้ว และจะมีผลทันทีเมื่อบัญชีนี้เข้าสู่ระบบ`
         );
       }
+      return true;
     } catch (error) {
       handleFirestoreActionError('ไม่สามารถซิงก์สิทธิ์อีเมลไปยัง Firestore ได้', error);
+      return false;
     }
   };
 
-  const handleRemoveAccountRole = async (nextSettings: SystemSettings, removedEmail: string) => {
+  const handleRemoveAccountRole = async (
+    nextSettings: SystemSettings,
+    removedEmail: string
+  ): Promise<boolean> => {
     try {
       await saveSystemSettingsToFirestore(nextSettings);
       const result = await removeRoleAssignmentFromFirestore(removedEmail);
@@ -986,8 +1011,10 @@ export default function App() {
       } else {
         showToast(`ลบรายการสิทธิ์ของ ${removedEmail} ออกจากระบบแล้ว`);
       }
+      return true;
     } catch (error) {
       handleFirestoreActionError('ไม่สามารถลบสิทธิ์อีเมลออกจาก Firestore ได้', error);
+      return false;
     }
   };
 

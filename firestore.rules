@@ -18,10 +18,23 @@ service cloud.firestore {
       return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
-    function userRole() {
+    function assignedEmailRole() {
+      return isSchoolEmail()
+        && exists(/databases/$(database)/documents/roleAssignments/$(userEmail()))
+        && get(/databases/$(database)/documents/roleAssignments/$(userEmail())).data.role is string
+        ? get(/databases/$(database)/documents/roleAssignments/$(userEmail())).data.role.trim().lower()
+        : '';
+    }
+
+    function docUserRole() {
       return hasUserDoc()
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role is string
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role.trim().lower()
         : 'user';
+    }
+
+    function userRole() {
+      return assignedEmailRole() != '' ? assignedEmailRole() : docUserRole();
     }
 
     function isAdmin() {
@@ -61,8 +74,9 @@ service cloud.firestore {
     }
 
     function assignedRoleMatchesForNewUser() {
-      return exists(/databases/$(database)/documents/roleAssignments/$(userEmail()))
-        && request.resource.data.role == get(/databases/$(database)/documents/roleAssignments/$(userEmail())).data.role;
+      return assignedEmailRole() != ''
+        && request.resource.data.role is string
+        && request.resource.data.role.trim().lower() == assignedEmailRole();
     }
 
     // User Profiles (strictly @srinan.ac.th users; users can read/update own profile metadata without changing role)

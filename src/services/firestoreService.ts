@@ -386,7 +386,11 @@ export async function saveSystemSettingsToFirestore(settings: SystemSettings): P
  */
 export async function syncRoleAssignmentToFirestore(
   account: AuthorizedAccount
-): Promise<{ updatedUserDocs: number; roleAssignmentSynced: boolean }> {
+): Promise<{
+  updatedUserDocs: number;
+  roleAssignmentSynced: boolean;
+  userSyncPermissionDenied: boolean;
+}> {
   const cleanEmail = account.email.trim().toLowerCase();
   const normalizedRole = normalizeFirestoreRole(account.role) ?? 'user';
   const normalizedHeadUnit: HeadUnit | undefined =
@@ -412,6 +416,7 @@ export async function syncRoleAssignmentToFirestore(
   }
 
   let updatedUserDocs = 0;
+  let userSyncPermissionDenied = false;
   try {
     const usersQuery = query(
       collection(db, FIRESTORE_PATHS.users),
@@ -430,10 +435,18 @@ export async function syncRoleAssignmentToFirestore(
       updatedUserDocs += 1;
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `${FIRESTORE_PATHS.users}?email=${cleanEmail}`);
+    if (isPermissionError(error)) {
+      userSyncPermissionDenied = true;
+      console.warn(
+        `Could not update users collection for ${cleanEmail} (update firestore.rules to allow Admin users read/update):`,
+        error
+      );
+    } else {
+      handleFirestoreError(error, OperationType.UPDATE, `${FIRESTORE_PATHS.users}?email=${cleanEmail}`);
+    }
   }
 
-  return { updatedUserDocs, roleAssignmentSynced };
+  return { updatedUserDocs, roleAssignmentSynced, userSyncPermissionDenied };
 }
 
 /**
@@ -442,7 +455,7 @@ export async function syncRoleAssignmentToFirestore(
  */
 export async function removeRoleAssignmentFromFirestore(
   email: string
-): Promise<{ downgradedUserDocs: number }> {
+): Promise<{ downgradedUserDocs: number; userSyncPermissionDenied: boolean }> {
   const cleanEmail = email.trim().toLowerCase();
 
   try {
@@ -452,6 +465,7 @@ export async function removeRoleAssignmentFromFirestore(
   }
 
   let downgradedUserDocs = 0;
+  let userSyncPermissionDenied = false;
   try {
     const usersQuery = query(
       collection(db, FIRESTORE_PATHS.users),
@@ -468,10 +482,18 @@ export async function removeRoleAssignmentFromFirestore(
       downgradedUserDocs += 1;
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `${FIRESTORE_PATHS.users}?email=${cleanEmail}`);
+    if (isPermissionError(error)) {
+      userSyncPermissionDenied = true;
+      console.warn(
+        `Could not downgrade users collection for ${cleanEmail} (update firestore.rules to allow Admin users read/update):`,
+        error
+      );
+    } else {
+      handleFirestoreError(error, OperationType.UPDATE, `${FIRESTORE_PATHS.users}?email=${cleanEmail}`);
+    }
   }
 
-  return { downgradedUserDocs };
+  return { downgradedUserDocs, userSyncPermissionDenied };
 }
 
 export async function createRequestInFirestore(request: ServiceRequest): Promise<void> {
