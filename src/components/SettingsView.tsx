@@ -34,6 +34,7 @@ interface SettingsViewProps {
   currentUserEmail: string;
   usersList: FirestoreUserProfile[];
   usersLoadError?: string;
+  publicSyncWarning?: string;
   onSaveSettings: (next: SystemSettings) => boolean | void | Promise<boolean | void>;
   onUpsertUserRole: (params: {
     email: string;
@@ -98,11 +99,75 @@ function compressImageFileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/**
+ * Compresses an uploaded school logo (PNG/JPG/WebP) into a compact 320x320 transparent PNG
+ * or JPEG data URL so it always fits well under Firestore's 1 MiB document size budget.
+ */
+function compressLogoFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์โลโก้ได้'));
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) {
+        reject(new Error('ไฟล์โลโก้ไม่ถูกต้อง'));
+        return;
+      }
+
+      const img = new Image();
+      img.onerror = () => reject(new Error('ไม่สามารถประมวลผลไฟล์โลโก้นี้ได้'));
+      img.onload = () => {
+        const MAX_DIM = 320;
+        const naturalW = img.width || MAX_DIM;
+        const naturalH = img.height || MAX_DIM;
+        const scale = Math.min(1, MAX_DIM / naturalW, MAX_DIM / naturalH);
+        const width = Math.max(1, Math.round(naturalW * scale));
+        const height = Math.max(1, Math.round(naturalH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('เบราว์เซอร์ไม่รองรับการประมวลผลโลโก้'));
+          return;
+        }
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // Preserve transparent backgrounds for PNG/WebP/SVG; fall back to WebP/JPEG if large
+        const preferPng =
+          file.type === 'image/png' ||
+          file.type === 'image/webp' ||
+          file.type === 'image/svg+xml';
+        let dataUrl = preferPng
+          ? canvas.toDataURL('image/png')
+          : canvas.toDataURL('image/jpeg', 0.88);
+
+        if (dataUrl.length > 220_000) {
+          dataUrl = canvas.toDataURL('image/webp', 0.85);
+        }
+        if (dataUrl.length > 260_000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        }
+        if (dataUrl.length > 300_000) {
+          reject(new Error('ไฟล์โลโก้หลังบีบอัดยังใหญ่เกินไป กรุณาเลือกไฟล์ที่มีขนาดเล็กลง'));
+          return;
+        }
+        resolve(dataUrl);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function SettingsView({
   settings,
   currentUserEmail,
   usersList,
   usersLoadError = '',
+  publicSyncWarning = '',
   onSaveSettings,
   onUpsertUserRole,
   onDeleteUserRole,
@@ -111,9 +176,15 @@ export function SettingsView({
   const [newYearInput, setNewYearInput] = useState('');
   const [yearError, setYearError] = useState('');
 
-  // Logo upload state
+  // Logo upload & URL state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoUrlInput, setLogoUrlInput] = useState(() =>
+    settings.logoDataUrl && !settings.logoDataUrl.startsWith('data:')
+      ? settings.logoDataUrl
+      : ''
+  );
   const [logoError, setLogoError] = useState('');
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
 
   // Landing Hero Image state (Upload + URL)
   const heroFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -128,6 +199,11 @@ export function SettingsView({
 
   useEffect(() => {
     setDraft(settings);
+    if (settings.logoDataUrl && !settings.logoDataUrl.startsWith('data:')) {
+      setLogoUrlInput(settings.logoDataUrl);
+    } else if (!settings.logoDataUrl) {
+      setLogoUrlInput('');
+    }
     if (settings.landingHeroImageUrl && !settings.landingHeroImageUrl.startsWith('data:')) {
       setHeroUrlInput(settings.landingHeroImageUrl);
     } else if (!settings.landingHeroImageUrl) {
@@ -200,38 +276,67 @@ export function SettingsView({
     }
   };
 
-  // --- Logo upload handlers ---
-  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // --- Logo upload & URL handlers ---
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setLogoError('กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP หรือ SVG)');
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(file.type)) {
+      setLogoError('กรุณาเลือกไฟล์รูปภาพ PNG, JPG, WebP หรือ SVG เท่านั้น');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
-    if (file.size > 1.5 * 1024 * 1024) {
-      setLogoError('ขนาดไฟล์โลโก้ต้องไม่เกิน 1.5 MB');
+    if (file.size > 5 * 1024 * 1024) {
+      setLogoError('ขนาดไฟล์โลโก้ต้นฉบับต้องไม่เกิน 5 MB');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      const updated: SystemSettings = { ...draft, logoDataUrl: dataUrl };
+
+    setIsProcessingLogo(true);
+    setLogoError('');
+    try {
+      const compressedDataUrl = await compressLogoFileToDataUrl(file);
+      const updated: SystemSettings = { ...draft, logoDataUrl: compressedDataUrl };
       setDraft(updated);
-      setLogoError('');
+      setLogoUrlInput('');
       const ok = await onSaveSettings(updated);
       if (ok !== false) {
         flashSaved();
       } else {
         setDraft(settings);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลไฟล์โลโก้ได้');
+    } finally {
+      setIsProcessingLogo(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleApplyLogoUrl = async () => {
+    const cleaned = logoUrlInput.trim();
+    if (!cleaned) {
+      setLogoError('กรุณาวางลิงก์ URL รูปภาพโลโก้ที่ขึ้นต้นด้วย https://');
+      return;
+    }
+    if (!isSafeImageUrl(cleaned) || cleaned.startsWith('data:')) {
+      setLogoError('ลิงก์โลโก้ไม่ถูกต้อง กรุณาใช้ลิงก์ URL ที่ขึ้นต้นด้วย https:// เท่านั้น');
+      return;
+    }
+    setLogoError('');
+    const updated: SystemSettings = { ...draft, logoDataUrl: cleaned };
+    setDraft(updated);
+    const ok = await onSaveSettings(updated);
+    if (ok !== false) {
+      flashSaved();
+    } else {
+      setDraft(settings);
+    }
   };
 
   const handleResetLogo = async () => {
     const updated: SystemSettings = { ...draft, logoDataUrl: '' };
     setDraft(updated);
+    setLogoUrlInput('');
     if (fileInputRef.current) fileInputRef.current.value = '';
     setLogoError('');
     const ok = await onSaveSettings(updated);
@@ -553,8 +658,21 @@ export function SettingsView({
         </div>
 
         <div className="p-6 space-y-6">
+          {publicSyncWarning && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold">หน้าแรกก่อนเข้าสู่ระบบอาจยังไม่แสดงโลโก้/รูปภาพล่าสุด</div>
+                <div>{publicSyncWarning}</div>
+              </div>
+            </div>
+          )}
+
           {/* 2A. School Logo */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-start gap-6">
             <div className="flex items-center gap-4 shrink-0">
               <div className="p-2 rounded-xl border border-slate-200 bg-slate-50">
                 <SchoolCrest className="w-16 h-16" logoUrl={draft.logoDataUrl} />
@@ -565,7 +683,7 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className="flex-1 space-y-2.5">
+            <div className="flex-1 space-y-3">
               <input
                 ref={fileInputRef}
                 id="logo-upload-input"
@@ -577,11 +695,16 @@ export function SettingsView({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={isProcessingLogo}
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] disabled:opacity-60 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ImagePlus className="w-4 h-4" />
-                  <span>เลือกไฟล์โลโก้ใหม่</span>
+                  {isProcessingLogo ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ImagePlus className="w-4 h-4" />
+                  )}
+                  <span>{isProcessingLogo ? 'กำลังประมวลผลโลโก้...' : 'อัปโหลดไฟล์โลโก้ใหม่'}</span>
                 </button>
                 {draft.logoDataUrl && (
                   <button
@@ -593,8 +716,30 @@ export function SettingsView({
                   </button>
                 )}
               </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 max-w-xl">
+                <div className="relative flex-1">
+                  <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="logo-url-input"
+                    type="url"
+                    value={logoUrlInput}
+                    onChange={(e) => setLogoUrlInput(e.target.value)}
+                    placeholder="หรือวางลิงก์โลโก้ https://..."
+                    className="w-full pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleApplyLogoUrl}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-[#0F294A] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  ใช้ลิงก์โลโก้
+                </button>
+              </div>
+
               <p className="text-xs text-slate-500">
-                รองรับไฟล์ PNG, JPG, WebP หรือ SVG (แนะนำอัตราส่วน 1:1 ขนาดไม่เกิน 1.5 MB)
+                รองรับไฟล์ PNG (โปร่งใส), JPG, WebP หรือ SVG (บีบอัดขนาดอัตโนมัติ) หรือวางลิงก์ https://
               </p>
               {logoError && (
                 <p role="alert" className="text-xs text-red-600 font-medium">

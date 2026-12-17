@@ -1,14 +1,26 @@
+import { useEffect, useState } from 'react';
+import { isSafeImageUrl } from '../utils/workflow';
+
 interface SchoolCrestProps {
   className?: string;
   logoUrl?: string;
 }
 
 export function SchoolCrest({ className = 'w-10 h-10', logoUrl }: SchoolCrestProps) {
-  if (logoUrl) {
+  const safeUrl = logoUrl && isSafeImageUrl(logoUrl) ? logoUrl.trim() : '';
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [safeUrl]);
+
+  if (safeUrl && !failed) {
     return (
       <img
-        src={logoUrl}
+        src={safeUrl}
         alt="โลโก้โรงเรียนสตรีศรีน่าน"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
         className={`${className} rounded-xl object-contain bg-white p-0.5`}
       />
     );

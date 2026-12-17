@@ -36,6 +36,7 @@ import {
   deleteRequestWithStockRestore,
   deleteUserRoleFromFirestore,
   ensureUserProfileDocument,
+  extractPublicBranding,
   FIRESTORE_PATHS,
   isAllowedEmail,
   isPermissionError,
@@ -50,6 +51,7 @@ import {
   subscribeRequests,
   subscribeSystemSettings,
   subscribeUserProfile,
+  syncPublicBrandingToFirestore,
   UNAUTHORIZED_EMAIL_MESSAGE,
   updateEquipmentInFirestore,
   updateRequestInFirestore,
@@ -230,6 +232,8 @@ export default function App() {
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [inventory, setInventory] = useState<EquipmentItem[]>([]);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
+  const [settingsLoadedFromServer, setSettingsLoadedFromServer] = useState(false);
+  const [publicSyncWarning, setPublicSyncWarning] = useState('');
   const [dataLoading, setDataLoading] = useState(false);
   const [firestorePermissionNotice, setFirestorePermissionNotice] = useState('');
 
@@ -285,6 +289,8 @@ export default function App() {
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
+        setSettingsLoadedFromServer(false);
+        setPublicSyncWarning('');
         setFirestorePermissionNotice('');
         setAuthReady(true);
         return;
@@ -445,6 +451,7 @@ export default function App() {
     const unsubSettings = subscribeSystemSettings(
       (docData) => {
         setSettings(mergeSystemSettings(docData));
+        setSettingsLoadedFromServer(true);
         loadedSettings = true;
         markLoaded();
       },
@@ -544,6 +551,42 @@ export default function App() {
     }
   }, [finalAccess.headDepartment]);
 
+  // Auto-sync `settings/system` -> `settings/public` when Admin logs in so pre-login logo & hero stay fresh
+  useEffect(() => {
+    if (!isAuthenticated || actualRole !== 'admin' || !settingsLoadedFromServer) return;
+    const desired = extractPublicBranding(settings);
+    const inSync =
+      publicBranding !== null &&
+      (publicBranding.schoolName || '') === desired.schoolName &&
+      (publicBranding.centerName || '') === desired.centerName &&
+      (publicBranding.logoDataUrl || '') === desired.logoDataUrl &&
+      (publicBranding.landingHeroImageUrl || '') === desired.landingHeroImageUrl &&
+      (publicBranding.activeAcademicYear || '') === desired.activeAcademicYear &&
+      (publicBranding.workingHoursStart || '') === desired.workingHoursStart &&
+      (publicBranding.workingHoursEnd || '') === desired.workingHoursEnd;
+
+    if (inSync) {
+      setPublicSyncWarning('');
+      return;
+    }
+
+    let cancelled = false;
+    void syncPublicBrandingToFirestore(settings).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        setPublicBranding(desired);
+        setPublicSyncWarning('');
+      } else {
+        setPublicSyncWarning(
+          'กรุณาตรวจสอบ Firestore Security Rules ให้มีสิทธิ์ allow read: if true; allow write: if isAdmin(); สำหรับ /settings/public เพื่อให้โลโก้และรูปภาพหน้าแรกแสดงผลก่อนเข้าสู่ระบบ'
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, actualRole, settingsLoadedFromServer, settings, publicBranding]);
+
   // Merge public pre-login branding into landingSettings so custom Hero Image & Logo show before sign-in
   const landingSettings: SystemSettings = useMemo(() => {
     if (!publicBranding) return settings;
@@ -551,8 +594,8 @@ export default function App() {
       ...settings,
       schoolName: publicBranding.schoolName || settings.schoolName,
       centerName: publicBranding.centerName || settings.centerName,
-      logoDataUrl: publicBranding.logoDataUrl ?? settings.logoDataUrl,
-      landingHeroImageUrl: publicBranding.landingHeroImageUrl ?? settings.landingHeroImageUrl,
+      logoDataUrl: publicBranding.logoDataUrl || settings.logoDataUrl,
+      landingHeroImageUrl: publicBranding.landingHeroImageUrl || settings.landingHeroImageUrl,
       activeAcademicYear: publicBranding.activeAcademicYear || settings.activeAcademicYear,
       workingHoursStart: publicBranding.workingHoursStart || settings.workingHoursStart,
       workingHoursEnd: publicBranding.workingHoursEnd || settings.workingHoursEnd,
@@ -1059,8 +1102,18 @@ export default function App() {
 
   const handleSaveSettings = async (next: SystemSettings): Promise<boolean> => {
     try {
-      await saveSystemSettingsToFirestore(next);
-      showToast('บันทึกการตั้งค่าระบบลง Cloud Firestore เรียบร้อยแล้ว');
+      const result = await saveSystemSettingsToFirestore(next);
+      setSettings(next);
+      if (result.publicSynced) {
+        setPublicBranding(extractPublicBranding(next));
+        setPublicSyncWarning('');
+        showToast('บันทึกการตั้งค่าระบบลง Cloud Firestore เรียบร้อยแล้ว');
+      } else {
+        const warningMsg =
+          'บันทึกการตั้งค่าระบบแล้ว แต่ไม่สามารถซิงก์ไปยัง settings/public ได้ กรุณาอัปเดต Firestore Rules เพื่อเปิด allow read: if true; allow write: if isAdmin(); สำหรับ /settings/public';
+        setPublicSyncWarning(warningMsg);
+        showToast(warningMsg, true);
+      }
       return true;
     } catch (error) {
       handleFirestoreActionError('ไม่สามารถบันทึกการตั้งค่าระบบได้', error);
@@ -1169,7 +1222,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#F5F8FA] flex items-center justify-center p-6">
         <div className="bg-white border border-slate-100 rounded-2xl shadow-sm px-8 py-7 flex flex-col items-center gap-3 text-center">
-          <SchoolCrest className="w-12 h-12" logoUrl={settings.logoDataUrl} />
+          <SchoolCrest className="w-12 h-12" logoUrl={landingSettings.logoDataUrl} />
           <Loader2 className="w-6 h-6 text-[#009EF7] animate-spin" />
           <div className="text-sm font-semibold text-[#131540]">
             กำลังตรวจสอบสถานะการเข้าสู่ระบบ...
@@ -1222,9 +1275,9 @@ export default function App() {
 
         {showLoginModal && (
           <LoginView
-            schoolName={settings.schoolName}
-            centerName={settings.centerName}
-            logoUrl={settings.logoDataUrl}
+            schoolName={landingSettings.schoolName}
+            centerName={landingSettings.centerName}
+            logoUrl={landingSettings.logoDataUrl}
             isSigningIn={isSigningIn}
             errorMessage={authError}
             rememberMe={rememberMe}
@@ -1242,7 +1295,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#F5F8FA] flex items-center justify-center p-6">
         <div className="bg-white border border-slate-100 rounded-2xl shadow-sm px-8 py-7 flex flex-col items-center gap-3 text-center">
-          <SchoolCrest className="w-12 h-12" logoUrl={settings.logoDataUrl} />
+          <SchoolCrest className="w-12 h-12" logoUrl={landingSettings.logoDataUrl} />
           <Loader2 className="w-6 h-6 text-[#009EF7] animate-spin" />
           <div className="text-sm font-semibold text-[#131540]">
             กำลังโหลดข้อมูลสิทธิ์ผู้ใช้งานจาก Firestore...
@@ -1590,6 +1643,8 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
 
+            <SchoolCrest className="w-7 h-7 shrink-0 lg:hidden" logoUrl={settings.logoDataUrl} />
+
             <div className="hidden md:flex text-xs sm:text-sm text-slate-500 items-center gap-2 truncate">
               <span className="text-slate-400">ศูนย์พัฒนาสื่อฯ</span>
               <span className="text-slate-300">/</span>
@@ -1829,6 +1884,7 @@ export default function App() {
                 currentUserEmail={currentUser.email}
                 usersList={managedUsers}
                 usersLoadError={usersLoadError}
+                publicSyncWarning={publicSyncWarning}
                 onSaveSettings={handleSaveSettings}
                 onUpsertUserRole={handleUpsertUserRole}
                 onDeleteUserRole={handleDeleteUserRole}

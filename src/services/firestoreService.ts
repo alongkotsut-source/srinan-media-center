@@ -88,7 +88,10 @@ export function extractPublicBranding(settings: SystemSettings): PublicBrandingS
   return {
     schoolName: settings.schoolName,
     centerName: settings.centerName,
-    logoDataUrl: settings.logoDataUrl || '',
+    logoDataUrl:
+      settings.logoDataUrl && isSafeImageUrl(settings.logoDataUrl)
+        ? settings.logoDataUrl.trim()
+        : '',
     landingHeroImageUrl:
       settings.landingHeroImageUrl && isSafeImageUrl(settings.landingHeroImageUrl)
         ? settings.landingHeroImageUrl.trim()
@@ -97,6 +100,21 @@ export function extractPublicBranding(settings: SystemSettings): PublicBrandingS
     workingHoursStart: settings.workingHoursStart,
     workingHoursEnd: settings.workingHoursEnd,
   };
+}
+
+export async function syncPublicBrandingToFirestore(
+  settings: SystemSettings
+): Promise<{ ok: boolean; error?: unknown }> {
+  try {
+    await setDoc(
+      doc(db, 'settings', 'public'),
+      stripUndefined(extractPublicBranding(settings))
+    );
+    return { ok: true };
+  } catch (error) {
+    console.warn('Could not sync settings/public (check Firestore rules for settings/public):', error);
+    return { ok: false, error };
+  }
 }
 
 /**
@@ -545,11 +563,16 @@ export async function saveUserRequesterInfoInFirestore(
   }
 }
 
-export async function saveSystemSettingsToFirestore(settings: SystemSettings): Promise<void> {
+export async function saveSystemSettingsToFirestore(
+  settings: SystemSettings
+): Promise<{ publicSynced: boolean; publicSyncError?: unknown }> {
   const sanitizedSettings: SystemSettings = {
     schoolName: settings.schoolName,
     centerName: settings.centerName,
-    logoDataUrl: settings.logoDataUrl || '',
+    logoDataUrl:
+      settings.logoDataUrl && isSafeImageUrl(settings.logoDataUrl)
+        ? settings.logoDataUrl.trim()
+        : '',
     landingHeroImageUrl:
       settings.landingHeroImageUrl && isSafeImageUrl(settings.landingHeroImageUrl)
         ? settings.landingHeroImageUrl.trim()
@@ -575,15 +598,12 @@ export async function saveSystemSettingsToFirestore(settings: SystemSettings): P
     handleFirestoreError(error, OperationType.WRITE, FIRESTORE_PATHS.settingsDoc);
   }
 
-  // Keep public branding document in sync for pre-login LandingView (best-effort if rules not updated yet)
-  try {
-    await setDoc(
-      doc(db, 'settings', 'public'),
-      stripUndefined(extractPublicBranding(sanitizedSettings))
-    );
-  } catch (error) {
-    console.warn('Could not sync settings/public (check Firestore rules for settings/public):', error);
-  }
+  // Keep public branding document in sync for pre-login LandingView
+  const syncRes = await syncPublicBrandingToFirestore(sanitizedSettings);
+  return {
+    publicSynced: syncRes.ok,
+    publicSyncError: syncRes.error,
+  };
 }
 
 export async function createRequestInFirestore(request: ServiceRequest): Promise<void> {
