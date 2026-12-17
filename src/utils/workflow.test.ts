@@ -20,7 +20,7 @@ import {
   getEquipmentLoansByDate,
   getThaiPublicHoliday,
   hasPreliminaryApproval,
-  isEmailAllowedForLogin,
+  isAllowedEmail,
   isEquipmentOverdue,
   isOutsideWorkingHours,
   isRequestCompletedOrPast,
@@ -558,7 +558,7 @@ test('stripUndefined removes nested undefined properties safely for Firestore wr
   assert.equal('advisorName' in cleaned.nested, false);
 });
 
-test('isEmailAllowedForLogin and resolveEffectiveRole enforce @srinan.ac.th and authorized roles', () => {
+test('isAllowedEmail strictly allows @srinan.ac.th only and blocks all personal/external domains', () => {
   const accounts: AuthorizedAccount[] = [
     {
       id: '1',
@@ -579,21 +579,22 @@ test('isEmailAllowedForLogin and resolveEffectiveRole enforce @srinan.ac.th and 
     },
   ];
 
-  // School domain users allowed; default to user role if unlisted
-  assert.equal(isEmailAllowedForLogin('student123@srinan.ac.th', accounts), true);
+  // Valid @srinan.ac.th emails (case-insensitive, trimmed)
+  assert.equal(isAllowedEmail('student123@srinan.ac.th'), true);
+  assert.equal(isAllowedEmail('  STAFF@SRINAN.AC.TH  '), true);
   assert.equal(resolveEffectiveRole('student123@srinan.ac.th', accounts).role, 'user');
-
-  // Authorized school staff/head resolve exact role & headUnit
   assert.equal(resolveEffectiveRole('STAFF@SRINAN.AC.TH', accounts).role, 'staff');
   assert.equal(resolveEffectiveRole('head@srinan.ac.th', accounts).headUnit, 'media_head');
 
-  // Bootstrap owner admin allowed and resolves to admin
-  assert.equal(isEmailAllowedForLogin('alongkot.sut@gmail.com', accounts), true);
-  assert.equal(resolveEffectiveRole('alongkot.sut@gmail.com', accounts).role, 'admin');
-
-  // Random external Gmail rejected
-  assert.equal(isEmailAllowedForLogin('outsider@gmail.com', accounts), false);
-  assert.equal(isEmailAllowedForLogin('', accounts), false);
+  // Strictly block ALL @gmail.com and external/malformed emails (zero exceptions)
+  assert.equal(isAllowedEmail('alongkot.sut@gmail.com'), false);
+  assert.equal(isAllowedEmail('outsider@gmail.com'), false);
+  assert.equal(isAllowedEmail('user@srinan.ac.th.evil.com'), false);
+  assert.equal(isAllowedEmail('@srinan.ac.th'), false);
+  assert.equal(isAllowedEmail('bad user@srinan.ac.th'), false);
+  assert.equal(isAllowedEmail(''), false);
+  assert.equal(isAllowedEmail(null), false);
+  assert.equal(isAllowedEmail(undefined), false);
 });
 
 

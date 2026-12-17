@@ -72,14 +72,6 @@ export const INITIAL_SETTINGS: SystemSettings = {
   avHeadTitle: 'หัวหน้างานโสตทัศนศึกษา',
   authorizedAccounts: [
     {
-      id: 'acc-owner-admin',
-      email: 'alongkot.sut@gmail.com',
-      name: 'ผู้ดูแลระบบหลัก (Owner Admin)',
-      title: 'ผู้ดูแลระบบศูนย์พัฒนาสื่อ นวัตกรรมฯ',
-      role: 'admin',
-      department: 'ศูนย์พัฒนาสื่อ นวัตกรรมฯ',
-    },
-    {
       id: 'acc-admin-1',
       email: 'admin.media@srinan.ac.th',
       name: 'ครูศิริพร เทคโนรักษ์',

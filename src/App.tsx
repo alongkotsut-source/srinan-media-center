@@ -30,7 +30,7 @@ import {
   deleteRequestWithStockRestore,
   FIRESTORE_PATHS,
   initializeStarterCatalogInFirestore,
-  isEmailAllowedForLogin,
+  isAllowedEmail,
   isPermissionError,
   replaceRequestWithStockSync,
   resolveEffectiveRole,
@@ -39,6 +39,7 @@ import {
   subscribeRequests,
   subscribeSystemSettings,
   syncUserProfileToFirestore,
+  UNAUTHORIZED_EMAIL_MESSAGE,
   updateEquipmentInFirestore,
   updateRequestInFirestore,
   updateRequestWithStockTransaction,
@@ -222,25 +223,48 @@ export default function App() {
     void testConnection();
   }, []);
 
-  // 2. Listen to Firebase Authentication state
+  // 2. Listen to Firebase Authentication state — STRICT domain check FIRST
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      setAuthReady(true);
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
+        setFirebaseUser(null);
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
         setSettingsLoaded(false);
         setFirestorePermissionNotice('');
+        setAuthReady(true);
+        return;
       }
+
+      // Check @srinan.ac.th BEFORE setting currentUser/firebaseUser state or touching Firestore
+      if (!isAllowedEmail(user.email)) {
+        setFirebaseUser(null);
+        setViewAsRole(null);
+        setRequests([]);
+        setInventory([]);
+        setSettingsLoaded(false);
+        setFirestorePermissionNotice('');
+        setAuthError(UNAUTHORIZED_EMAIL_MESSAGE);
+        setAuthReady(true);
+        try {
+          await signOut(auth);
+        } catch {
+          // Even if signOut fails, state stays null and user is strictly blocked from Dashboard
+        }
+        return;
+      }
+
+      setAuthError('');
+      setFirebaseUser(user);
+      setAuthReady(true);
     });
     return unsubscribe;
   }, []);
 
-  // 3. Subscribe to Cloud Firestore collections only when authenticated
+  // 3. Subscribe to Cloud Firestore collections ONLY when authenticated with a valid @srinan.ac.th email
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
+    if (!authReady || !firebaseUser || !isAllowedEmail(firebaseUser.email)) {
       setDataLoading(false);
       return;
     }
@@ -317,27 +341,18 @@ export default function App() {
     };
   }, [authReady, firebaseUser?.uid]);
 
-  // 4. Enforce institutional domain / authorized account policy once settings are loaded
+  // 4. Resolve role for verified @srinan.ac.th users only
   const resolvedAccess = useMemo(() => {
-    if (!firebaseUser?.email) {
+    if (!firebaseUser || !isAllowedEmail(firebaseUser.email)) {
       return { allowed: false, role: 'user' as UserRole, headUnit: undefined, account: null };
     }
-    const allowed = isEmailAllowedForLogin(firebaseUser.email, settings.authorizedAccounts);
     const resolved = resolveEffectiveRole(firebaseUser.email, settings.authorizedAccounts);
-    return { allowed, ...resolved };
-  }, [firebaseUser?.email, settings.authorizedAccounts]);
+    return { allowed: true, ...resolved };
+  }, [firebaseUser, settings.authorizedAccounts]);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !firebaseUser || !isAllowedEmail(firebaseUser.email)) return;
     if (!settingsLoaded) return;
-
-    if (!resolvedAccess.allowed) {
-      setAuthError(
-        `บัญชี ${firebaseUser.email} ไม่ได้รับอนุญาต กรุณาเข้าสู่ระบบด้วยอีเมลโรงเรียน (@srinan.ac.th) หรือบัญชีที่ผู้ดูแลระบบกำหนดสิทธิ์เท่านั้น`
-      );
-      void signOut(auth);
-      return;
-    }
 
     if (resolvedAccess.headUnit) {
       setHeadUnit(resolvedAccess.headUnit);
@@ -355,7 +370,6 @@ export default function App() {
     authReady,
     firebaseUser,
     settingsLoaded,
-    resolvedAccess.allowed,
     resolvedAccess.role,
     resolvedAccess.headUnit,
     resolvedAccess.account?.name,
@@ -363,7 +377,7 @@ export default function App() {
 
   const actualRole: UserRole = resolvedAccess.role;
   const role: UserRole = actualRole === 'admin' && viewAsRole ? viewAsRole : actualRole;
-  const isAuthenticated = Boolean(firebaseUser && resolvedAccess.allowed);
+  const isAuthenticated = Boolean(firebaseUser && isAllowedEmail(firebaseUser.email));
 
   // Keep selectedAcademicYear valid when Firestore settings change
   useEffect(() => {
@@ -429,14 +443,22 @@ export default function App() {
     setAuthError('');
     try {
       const result = await signInWithPopup(auth, googleProvider);
-      const email = result.user.email?.trim().toLowerCase() || '';
-      if (!isEmailAllowedForLogin(email, settings.authorizedAccounts)) {
-        await signOut(auth);
-        setAuthError(
-          `บัญชี ${email} ไม่ใช่อีเมลสถาบัน กรุณาเข้าสู่ระบบด้วยอีเมล Google ของโรงเรียน (@srinan.ac.th) หรือบัญชีที่ได้รับสิทธิ์จากผู้ดูแลระบบ`
-        );
+      if (!isAllowedEmail(result.user.email)) {
+        setFirebaseUser(null);
+        setViewAsRole(null);
+        setRequests([]);
+        setInventory([]);
+        setSettingsLoaded(false);
+        setAuthError(UNAUTHORIZED_EMAIL_MESSAGE);
+        try {
+          await signOut(auth);
+        } catch {
+          // Keep state strictly cleared even if signOut network call fails
+        }
         return;
       }
+      const email = result.user.email!.trim().toLowerCase();
+      setAuthError('');
       setShowLoginModal(false);
       triggerTransition();
       showToast(`เข้าสู่ระบบด้วย ${email} เรียบร้อยแล้ว`);

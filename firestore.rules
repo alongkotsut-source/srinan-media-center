@@ -24,20 +24,16 @@ service cloud.firestore {
         : 'user';
     }
 
-    function isBootstrapAdmin() {
-      return isSignedIn() && userEmail() == 'alongkot.sut@gmail.com';
-    }
-
     function isAdmin() {
-      return isBootstrapAdmin() || userRole() == 'admin';
+      return isSchoolEmail() && userRole() == 'admin';
     }
 
     function isStaffOrHigher() {
-      return isAdmin() || userRole() in ['staff', 'head'];
+      return isSchoolEmail() && userRole() in ['staff', 'head', 'admin'];
     }
 
     function isAuthorizedSchoolUser() {
-      return isSchoolEmail() || isAdmin() || hasUserDoc();
+      return isSchoolEmail();
     }
 
     // Connection check document (read-only ping)
@@ -46,24 +42,21 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // System Settings (readable by signed-in school users; writable only by Admin)
+    // System Settings (readable by signed-in @srinan.ac.th users; writable only by Admin)
     match /settings/system {
       allow read: if isAuthorizedSchoolUser();
       allow write: if isAdmin();
     }
 
-    // User Profiles (users can read/update own basic profile; only Admin can change roles)
+    // User Profiles (strictly @srinan.ac.th users; users can read/update own profile; only Admin can change roles)
     match /users/{uid} {
-      allow read: if isSignedIn() && (request.auth.uid == uid || isStaffOrHigher());
-      allow create: if isSignedIn()
+      allow read: if isAuthorizedSchoolUser() && (request.auth.uid == uid || isStaffOrHigher());
+      allow create: if isAuthorizedSchoolUser()
         && request.auth.uid == uid
-        && (
-          isBootstrapAdmin()
-          || request.resource.data.role == 'user'
-        );
+        && request.resource.data.role == 'user';
       allow update: if isAdmin()
         || (
-          isSignedIn()
+          isAuthorizedSchoolUser()
           && request.auth.uid == uid
           && request.resource.data.role == resource.data.role
         );

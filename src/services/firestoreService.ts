@@ -21,17 +21,17 @@ import type {
   UserRole,
 } from '../types';
 import {
-  BOOTSTRAP_ADMIN_EMAIL,
-  isEmailAllowedForLogin,
+  isAllowedEmail,
   resolveEffectiveRole,
   stripUndefined,
+  UNAUTHORIZED_EMAIL_MESSAGE,
 } from '../utils/workflow';
 
 export {
-  BOOTSTRAP_ADMIN_EMAIL,
-  isEmailAllowedForLogin,
+  isAllowedEmail,
   resolveEffectiveRole,
   stripUndefined,
+  UNAUTHORIZED_EMAIL_MESSAGE,
 };
 
 export const FIRESTORE_PATHS = {

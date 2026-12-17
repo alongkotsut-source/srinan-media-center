@@ -1098,7 +1098,8 @@ export function computeDashboardMetrics(
   };
 }
 
-export const BOOTSTRAP_ADMIN_EMAIL = 'alongkot.sut@gmail.com';
+export const UNAUTHORIZED_EMAIL_MESSAGE =
+  'ขออภัย ระบบอนุญาตเฉพาะอีเมล @srinan.ac.th เท่านั้น';
 
 /**
  * Recursively strips `undefined` properties because Cloud Firestore rejects undefined values.
@@ -1120,25 +1121,26 @@ export function stripUndefined<T>(value: T): T {
 }
 
 /**
- * Checks whether a Google-authenticated email is permitted to enter the school system.
- * Permits any @srinan.ac.th email, any email explicitly added to authorizedAccounts,
- * or the initial project owner admin email.
+ * Strictly checks that an email belongs to the institutional @srinan.ac.th domain.
+ * Rejects all personal/external domains (e.g., @gmail.com) unconditionally.
  */
-export function isEmailAllowedForLogin(
-  email: string | null | undefined,
-  authorizedAccounts: AuthorizedAccount[]
-): boolean {
-  const clean = (email ?? '').trim().toLowerCase();
-  if (!clean) return false;
-  if (validateSchoolEmail(clean)) return true;
-  if (clean === BOOTSTRAP_ADMIN_EMAIL) return true;
-  return authorizedAccounts.some((acc) => acc.email.trim().toLowerCase() === clean);
+export function isAllowedEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (
+    normalized.endsWith('@srinan.ac.th') &&
+    normalized.indexOf('@') > 0 &&
+    !/\s/.test(normalized)
+  );
 }
 
 export function resolveEffectiveRole(
   email: string | null | undefined,
   authorizedAccounts: AuthorizedAccount[]
 ): { role: UserRole; headUnit?: HeadUnit; account: AuthorizedAccount | null } {
+  if (!isAllowedEmail(email)) {
+    return { role: 'user', account: null };
+  }
   const clean = (email ?? '').trim().toLowerCase();
   const matched =
     authorizedAccounts.find((acc) => acc.email.trim().toLowerCase() === clean) ?? null;
@@ -1148,9 +1150,6 @@ export function resolveEffectiveRole(
       headUnit: matched.headUnit,
       account: matched,
     };
-  }
-  if (clean === BOOTSTRAP_ADMIN_EMAIL) {
-    return { role: 'admin', account: null };
   }
   return { role: 'user', account: null };
 }

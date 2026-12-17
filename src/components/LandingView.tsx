@@ -183,9 +183,10 @@ export function LandingView({
               {authError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 max-w-xl leading-relaxed"
+                  data-testid="landing-auth-error"
+                  className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-300 text-xs sm:text-sm font-medium text-red-700 max-w-xl leading-relaxed shadow-2xs"
                 >
-                  <AlertCircle className="w-4 h-4 text-[#F1416C] shrink-0 mt-0.5" />
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                   <span>{authError}</span>
                 </div>
               )}

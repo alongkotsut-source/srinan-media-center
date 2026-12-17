@@ -77,9 +77,10 @@ export function LoginView({
           {errorMessage && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed"
+              data-testid="modal-auth-error"
+              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-300 text-xs sm:text-sm font-medium text-red-700 leading-relaxed"
             >
-              <AlertCircle className="w-4 h-4 text-[#F1416C] shrink-0 mt-0.5" />
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
               <span>{errorMessage}</span>
             </div>
           )}
