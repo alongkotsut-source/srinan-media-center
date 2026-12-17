@@ -146,7 +146,7 @@ button:not(:disabled):active {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm 14mm;
+    margin: 10mm 12mm;
   }
 
   html,
@@ -156,8 +156,8 @@ button:not(:disabled):active {
     margin: 0 !important;
     padding: 0 !important;
     font-family: "Sarabun", sans-serif !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .no-print {
@@ -173,8 +173,11 @@ button:not(:disabled):active {
     margin: 0 !important;
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
     width: 100% !important;
     max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
     overflow: visible !important;
   }
 
@@ -186,5 +189,18 @@ button:not(:disabled):active {
     box-shadow: none !important;
     border: none !important;
     border-radius: 0 !important;
+    font-family: "Sarabun", sans-serif !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-a4-sheet table thead {
+    display: table-header-group;
+  }
+
+  .print-a4-sheet table tr,
+  .print-break-avoid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }

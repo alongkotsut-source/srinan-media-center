@@ -21,43 +21,53 @@ interface PrintPreviewModalProps {
   onClose: () => void;
 }
 
+function formatPositionTitle(rawTitle: string): string {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return 'ตำแหน่ง ...................................';
+  return trimmed.startsWith('ตำแหน่ง') ? trimmed : `ตำแหน่ง ${trimmed}`;
+}
+
 function SignatureSlot({
   state,
   pendingText = 'ลงชื่อ ........................................',
+  roleSuffix,
   compact = false,
 }: {
   state: SignatureRenderState;
   pendingText?: string;
+  roleSuffix?: string;
   compact?: boolean;
 }) {
+  const slotHeight = roleSuffix
+    ? 'min-h-[44px]'
+    : compact
+      ? 'min-h-[40px]'
+      : 'min-h-[48px]';
+
   if (state.mode === 'image' && state.signatureUrl) {
     return (
       <div
-        className={`${
-          compact ? 'min-h-[44px]' : 'min-h-[56px]'
-        } flex items-center justify-center overflow-hidden px-1`}
+        className={`${slotHeight} flex items-end justify-center gap-1.5 overflow-hidden px-1`}
       >
+        {roleSuffix && <span className="shrink-0 leading-none pb-0.5">ลงชื่อ</span>}
         <img
           src={state.signatureUrl}
           alt={state.printedName ? `ลายเซ็น ${state.printedName}` : 'ลายเซ็นผู้ลงนาม'}
           referrerPolicy="no-referrer"
           className={`${getSignatureSizeClasses(
             state.signatureSize
-          )} w-auto object-contain mx-auto select-none`}
+          )} w-auto object-contain select-none`}
         />
+        {roleSuffix && <span className="shrink-0 leading-none pb-0.5">{roleSuffix}</span>}
       </div>
     );
   }
 
   if (state.mode === 'name' && state.printedName) {
     return (
-      <div
-        className={`${
-          compact ? 'min-h-[36px]' : 'min-h-[48px]'
-        } flex items-center justify-center px-1`}
-      >
+      <div className={`${slotHeight} flex items-end justify-center px-1 pb-0.5`}>
         <span className="font-medium text-slate-950 break-words leading-snug text-center">
-          {state.printedName}
+          {roleSuffix ? `ลงชื่อ ${state.printedName} ${roleSuffix}` : state.printedName}
         </span>
       </div>
     );
@@ -65,9 +75,7 @@ function SignatureSlot({
 
   return (
     <div
-      className={`${
-        compact ? 'min-h-[36px]' : 'min-h-[48px]'
-      } flex items-end justify-center pb-1 text-slate-800`}
+      className={`${slotHeight} flex items-end justify-center pb-0.5 text-slate-800 whitespace-nowrap`}
     >
       <span>{pendingText}</span>
     </div>
@@ -157,14 +165,20 @@ export function PrintPreviewModal({
       })
     : { mode: 'pending' as const, signatureSize: 'md' as const };
 
+  const returnStaffTitle = settings.staffOfficerTitle || 'เจ้าหน้าที่สื่อและโสตฯ';
+  const returnHeadTitle =
+    (isEquipment ? request.returnInfo?.headAcknowledgedTitle : undefined) ||
+    headTitle ||
+    getHeadUnitLabel(assignedUnit);
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`ตัวอย่างเอกสารก่อนพิมพ์ ${request.docNumber}`}
-      className="print-only-root fixed inset-0 z-50 bg-slate-900/65 flex flex-col items-center p-2 sm:p-5 overflow-hidden"
+      className="print-only-root fixed inset-0 z-50 bg-slate-900/65 flex flex-col items-center p-2 sm:p-5 overflow-hidden print:p-0 print:m-0 print:bg-white print:overflow-visible print:static"
     >
-      <div className="w-full max-w-[210mm] max-h-full flex flex-col rounded-xl overflow-hidden shadow-2xl print-only-root">
+      <div className="w-full max-w-[210mm] max-h-full flex flex-col rounded-xl overflow-hidden shadow-2xl print-only-root print:rounded-none print:shadow-none print:max-h-none print:overflow-visible print:p-0 print:m-0">
         {/* Modal Control Bar (hidden on print) */}
         <div className="no-print w-full bg-[#0F294A] text-white px-5 py-3 flex items-center justify-between gap-4 shrink-0">
           <div className="text-sm font-medium truncate">
@@ -191,20 +205,20 @@ export function PrintPreviewModal({
         </div>
 
         {/* Scrollable A4 Official Document Sheet */}
-        <div className="flex-1 overflow-y-auto bg-slate-100 sm:p-4 print-only-root">
-          <div className="print-a4-sheet w-full bg-white text-black shadow-md px-7 sm:px-10 py-7 font-sans text-[16pt] leading-[1.35]">
+        <div className="flex-1 overflow-y-auto bg-slate-100 sm:p-4 print-only-root print:p-0 print:m-0 print:bg-white print:overflow-visible">
+          <div className="print-a4-sheet w-full bg-white text-black shadow-md px-6 sm:px-8 py-5 font-[Sarabun,sans-serif] text-[13.5px] leading-[1.38] print:p-0 print:m-0 print:shadow-none print:border-0">
             {/* Official School Header */}
-            <div className="flex items-start justify-between gap-4 pb-3 border-b-2 border-slate-900">
-              <div className="flex items-center gap-3.5">
-                <SchoolCrest className="w-14 h-14 shrink-0" logoUrl={settings.logoDataUrl} />
+            <div className="flex items-start justify-between gap-4 pb-2 border-b-2 border-slate-900 break-inside-avoid print-break-avoid">
+              <div className="flex items-center gap-3">
+                <SchoolCrest className="w-12 h-12 shrink-0" logoUrl={settings.logoDataUrl} />
                 <div>
-                  <div className="text-[18pt] font-bold text-slate-950 leading-tight">
+                  <div className="text-[15.5px] font-bold text-slate-950 leading-tight">
                     {settings.schoolName}
                   </div>
-                  <div className="text-[13.5pt] font-medium text-slate-700">
+                  <div className="text-[12.5px] font-medium text-slate-700 leading-snug">
                     {settings.centerName}
                   </div>
-                  <div className="text-[16pt] font-bold text-slate-950 mt-0.5 leading-snug">
+                  <div className="text-[14px] font-bold text-slate-950 mt-0.5 leading-snug">
                     {isEquipment
                       ? 'ใบคำร้องขอยืมอุปกรณ์สื่อเทคโนโลยีและโสตทัศนศึกษา (แบบ ศน.ศส.01)'
                       : 'ใบคำร้องขอใช้ห้องสตูดิโอ ศูนย์พัฒนาสื่อฯ (แบบ ศน.ศส.02)'}
@@ -212,25 +226,25 @@ export function PrintPreviewModal({
                 </div>
               </div>
 
-              <div className="text-right text-[12pt] leading-tight shrink-0 border border-slate-800 px-3 py-2 rounded">
+              <div className="text-right text-[11px] leading-tight shrink-0 border border-slate-800 px-2.5 py-1.5 rounded">
                 <div className="font-semibold text-slate-700">
                   เลขที่เอกสาร · ปีการศึกษา {request.academicYear}
                 </div>
-                <div className="text-[14pt] font-bold text-slate-950 tabular-nums mt-0.5">
+                <div className="text-[13px] font-bold text-slate-950 tabular-nums mt-0.5">
                   {request.docNumber}
                 </div>
-                <div className="text-[11.5pt] text-slate-600 mt-0.5 tabular-nums">
+                <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
                   วันที่ {formatThaiDateFull(request.createdAt)}
                 </div>
               </div>
             </div>
 
-            {/* Section 1: Requester Details (16pt body content) */}
-            <div className="mt-4 space-y-1.5">
-              <div className="text-[16pt] font-bold text-slate-950">
+            {/* Section 1: Requester Details */}
+            <div className="mt-2.5 space-y-1 break-inside-avoid print-break-avoid">
+              <div className="text-[14px] font-bold text-slate-950">
                 ส่วนที่ 1 ข้อมูลผู้ขอใช้บริการ
               </div>
-              <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[16pt] leading-[1.35] pl-2">
+              <div className="grid grid-cols-2 gap-x-5 gap-y-0.5 text-[13.5px] leading-[1.35] pl-1.5">
                 <div>
                   <span className="font-semibold">ชื่อ-นามสกุล:</span> {request.requester.fullName}
                 </div>
@@ -280,13 +294,13 @@ export function PrintPreviewModal({
               </div>
             </div>
 
-            {/* Section 2: Request Details (16pt body content) */}
+            {/* Section 2: Request Details */}
             {isEquipment ? (
-              <div className="mt-4 space-y-2.5">
-                <div className="text-[16pt] font-bold text-slate-950">
+              <div className="mt-2.5 space-y-1.5">
+                <div className="text-[14px] font-bold text-slate-950">
                   ส่วนที่ 2 รายละเอียดการขอยืมและรายการอุปกรณ์
                 </div>
-                <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[16pt] leading-[1.35] pl-2">
+                <div className="grid grid-cols-2 gap-x-5 gap-y-0.5 text-[13.5px] leading-[1.35] pl-1.5 break-inside-avoid print-break-avoid">
                   <div className="col-span-2">
                     <span className="font-semibold">วัตถุประสงค์ที่ยืม:</span> {request.purpose}
                   </div>
@@ -303,63 +317,66 @@ export function PrintPreviewModal({
                   </div>
                 </div>
 
-                <table className="w-full border-collapse border border-slate-800 text-[16pt] leading-[1.25] mt-2">
+                <table className="w-full border-collapse border border-slate-800 text-[13px] leading-[1.3] mt-1">
                   <thead>
                     <tr className="bg-slate-100">
-                      <th className="border border-slate-800 py-1 px-2 text-center w-14">
+                      <th className="border border-slate-800 py-1 px-2 text-center w-12">
                         ลำดับ
                       </th>
-                      <th className="border border-slate-800 py-1 px-2 text-left w-28">
+                      <th className="border border-slate-800 py-1 px-2 text-left w-24">
                         รหัสอุปกรณ์
                       </th>
                       <th className="border border-slate-800 py-1 px-2 text-left">
                         ชื่อรายการอุปกรณ์
                       </th>
-                      <th className="border border-slate-800 py-1 px-2 text-center w-24">
+                      <th className="border border-slate-800 py-1 px-2 text-center w-20">
                         จำนวน
                       </th>
-                      <th className="border border-slate-800 py-1 px-2 text-left w-36">
+                      <th className="border border-slate-800 py-1 px-2 text-left w-32">
                         หมายเหตุ
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {request.items.map((item, idx) => (
-                      <tr key={`${item.equipmentId}-${idx}`}>
-                        <td className="border border-slate-800 py-1 px-2 text-center tabular-nums">
+                      <tr
+                        key={`${item.equipmentId}-${idx}`}
+                        className="break-inside-avoid print-break-avoid"
+                      >
+                        <td className="border border-slate-800 py-0.5 px-2 text-center tabular-nums">
                           {idx + 1}
                         </td>
-                        <td className="border border-slate-800 py-1 px-2 tabular-nums">
+                        <td className="border border-slate-800 py-0.5 px-2 tabular-nums">
                           {item.equipmentCode}
                         </td>
-                        <td className="border border-slate-800 py-1 px-2">
+                        <td className="border border-slate-800 py-0.5 px-2">
                           {item.equipmentName}
                         </td>
-                        <td className="border border-slate-800 py-1 px-2 text-center tabular-nums">
+                        <td className="border border-slate-800 py-0.5 px-2 text-center tabular-nums">
                           {item.quantity} {item.unit}
                         </td>
-                        <td className="border border-slate-800 py-1 px-2">{item.note || '-'}</td>
+                        <td className="border border-slate-800 py-0.5 px-2">{item.note || '-'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
 
-                <div className="p-2.5 border border-slate-400 text-[16pt] text-slate-800 leading-[1.3]">
+                <div className="px-2.5 py-1.5 border border-slate-400 text-[12.5px] text-slate-800 leading-[1.35] break-inside-avoid print-break-avoid">
                   <span className="font-semibold">คำรับรองผู้ยืม:</span>{' '}
                   {settings.equipmentTermsText}
                 </div>
               </div>
             ) : (
-              <div className="mt-4 space-y-2.5">
-                <div className="text-[16pt] font-bold text-slate-950">
+              <div className="mt-2.5 space-y-1.5">
+                <div className="text-[14px] font-bold text-slate-950">
                   ส่วนที่ 2 รายละเอียดการขอใช้ห้องสตูดิโอ
                 </div>
-                <div className="border border-slate-800 p-4 space-y-1.5 text-[16pt] leading-[1.35]">
+                <div className="border border-slate-800 px-3 py-2 space-y-1 text-[13.5px] leading-[1.35] break-inside-avoid print-break-avoid">
                   <div>
                     <span className="font-semibold">ชื่อกิจกรรม / รายการที่ผลิต:</span>{' '}
                     {request.activityName}
                   </div>
-                  <div className="grid grid-cols-2 gap-x-6 gap-y-1.5">
+                  <div className="grid grid-cols-2 gap-x-5 gap-y-1">
                     <div className="col-span-2 space-y-0.5 tabular-nums">
                       <span className="font-semibold">วัน-เวลาที่ขอใช้:</span>
                       {getStudioSlots(request).map((slot, i) => (
@@ -389,7 +406,7 @@ export function PrintPreviewModal({
                   </div>
                 </div>
 
-                <div className="p-2.5 border border-slate-400 text-[16pt] text-slate-800 leading-[1.3]">
+                <div className="px-2.5 py-1.5 border border-slate-400 text-[12.5px] text-slate-800 leading-[1.35] break-inside-avoid print-break-avoid">
                   {settings.studioNoticeText.startsWith('ข้อปฏิบัติ') ? (
                     settings.studioNoticeText
                   ) : (
@@ -403,52 +420,54 @@ export function PrintPreviewModal({
             )}
 
             {/* Section 3: Signatures (Requester, Staff Check, Head Approval) */}
-            <div className="mt-5 grid grid-cols-3 gap-3.5 text-[13.5pt] leading-[1.3]">
+            <div className="mt-2.5 grid grid-cols-3 gap-2.5 text-[12.5px] leading-[1.35] break-inside-avoid print-break-avoid">
               {/* Requester Signature */}
-              <div className="border border-slate-800 p-3 flex flex-col justify-between min-h-[172px]">
+              <div className="border border-slate-800 p-2.5 flex flex-col justify-between min-h-[144px] break-inside-avoid print-break-avoid">
                 <div className="font-bold text-center border-b border-slate-300 pb-1">
                   1. ผู้ขอใช้บริการ
                 </div>
-                <div className="text-center space-y-1 my-1.5">
+                <div className="text-center space-y-0.5 my-1">
                   <SignatureSlot state={requesterSigState} />
                   <div>({request.requester.fullName})</div>
-                  <div className="text-[12pt] text-slate-600 tabular-nums">
+                  <div className="text-[11.5px] text-slate-600 tabular-nums">
                     วันที่ {formatThaiDateFull(request.createdAt)}
                   </div>
                 </div>
               </div>
 
               {/* Staff Review */}
-              <div className="border border-slate-800 p-3 flex flex-col justify-between min-h-[172px]">
+              <div className="border border-slate-800 p-2.5 flex flex-col justify-between min-h-[144px] break-inside-avoid print-break-avoid">
                 <div className="font-bold text-center border-b border-slate-300 pb-1">
                   2. ผลการตรวจสอบเจ้าหน้าที่ฯ
                 </div>
-                <div className="space-y-1 text-[13pt] my-1.5">
+                <div className="space-y-0.5 text-[12.5px] my-1">
                   <div>
-                    [ {request.staffReview?.decision === 'forwarded' ? '✓' : ' '} ]
+                    [ {request.staffReview?.decision === 'forwarded' ? '✓' : ' '} ]{' '}
                     ตรวจสอบแล้วพร้อมให้บริการ
                   </div>
                   <div>
-                    [ {request.staffReview?.decision === 'rejected' ? '✓' : ' '} ]
+                    [ {request.staffReview?.decision === 'rejected' ? '✓' : ' '} ]{' '}
                     ไม่สามารถให้บริการได้
                   </div>
-                  <div className="text-[12pt] text-slate-700">
+                  <div className="text-[11.5px] text-slate-700">
                     หมายเหตุ: {request.staffReview?.note || '............................'}
                   </div>
                 </div>
-                <div className="text-center space-y-0.5 pt-1">
+                <div className="text-center space-y-0.5 pt-0.5">
                   <SignatureSlot state={staffSigState} compact />
                   <div>({staffDisplayName || '...................................'})</div>
-                  <div className="text-[11.5pt] text-slate-600">{settings.staffOfficerTitle}</div>
+                  <div className="text-[11.5px] text-slate-600">
+                    {settings.staffOfficerTitle}
+                  </div>
                 </div>
               </div>
 
               {/* Head Approval */}
-              <div className="border border-slate-800 p-3 flex flex-col justify-between min-h-[172px]">
+              <div className="border border-slate-800 p-2.5 flex flex-col justify-between min-h-[144px] break-inside-avoid print-break-avoid">
                 <div className="font-bold text-center border-b border-slate-300 pb-1">
                   3. คำสั่งหัวหน้างานฯ ผู้อนุมัติ
                 </div>
-                <div className="space-y-1 text-[13pt] my-1.5">
+                <div className="space-y-0.5 text-[12.5px] my-1">
                   <div className="flex items-center gap-3">
                     <span>
                       [ {request.headApproval?.decision === 'approved' ? '✓' : ' '} ] อนุญาต
@@ -457,29 +476,29 @@ export function PrintPreviewModal({
                       [ {request.headApproval?.decision === 'rejected' ? '✓' : ' '} ] ไม่อนุญาต
                     </span>
                   </div>
-                  <div className="text-[12pt] text-slate-700">
+                  <div className="text-[11.5px] text-slate-700">
                     ความเห็น: {request.headApproval?.comment || '............................'}
                   </div>
                 </div>
-                <div className="text-center space-y-0.5 pt-1">
+                <div className="text-center space-y-0.5 pt-0.5">
                   <SignatureSlot state={headSigState} compact />
                   <div>({headName || '...................................'})</div>
-                  <div className="text-[11.5pt] text-slate-600">{headTitle}</div>
+                  <div className="text-[11.5px] text-slate-600">{headTitle}</div>
                 </div>
               </div>
             </div>
 
             {/* Section 4: Equipment Return Inspection Record (Form 01 Only) */}
             {isEquipment && (
-              <div className="mt-4 border border-slate-800 p-4 space-y-2 text-[15pt] leading-[1.35]">
-                <div className="text-[16pt] font-bold text-slate-950 border-b border-slate-300 pb-1">
+              <div className="mt-2.5 border border-slate-800 px-3 py-2 space-y-1.5 text-[13px] leading-[1.35] break-inside-avoid print-break-avoid">
+                <div className="text-[14px] font-bold text-slate-950 border-b border-slate-300 pb-1">
                   ส่วนที่ 4 บันทึกการตรวจรับคืนอุปกรณ์ (สำหรับเจ้าหน้าที่และหัวหน้างานฯ)
                 </div>
 
                 <div className="flex flex-wrap items-center gap-6">
-                  <span>ผลการตรวจรับคืน:</span>
+                  <span className="font-semibold">ผลการตรวจรับคืน:</span>
                   <span>
-                    [ {request.returnInfo?.condition === 'complete' ? '✓' : ' '} ]
+                    [ {request.returnInfo?.condition === 'complete' ? '✓' : ' '} ]{' '}
                     ครบถ้วนสมบูรณ์ตามรายการ
                   </span>
                   <span>
@@ -494,14 +513,14 @@ export function PrintPreviewModal({
                     '..............................................................................................'}
                 </div>
 
-                <div className="grid grid-cols-2 gap-6 pt-1 text-[13.5pt]">
-                  <div className="text-center space-y-0.5">
+                <div className="grid grid-cols-2 gap-5 pt-0.5 text-[12.5px] leading-[1.35] break-inside-avoid print-break-avoid">
+                  <div className="text-center space-y-0.5 break-inside-avoid print-break-avoid">
                     <SignatureSlot
                       state={returnStaffSigState}
                       pendingText="ลงชื่อ ....................................... ผู้ตรวจรับคืน"
+                      roleSuffix="ผู้ตรวจรับคืน"
                       compact
                     />
-                    <div className="text-[12pt] text-slate-700">ผู้ตรวจรับคืน</div>
                     <div>
                       (
                       {request.returnInfo?.staffCheckedBy ||
@@ -509,19 +528,23 @@ export function PrintPreviewModal({
                         '...................................'}
                       )
                     </div>
-                    <div className="text-[12pt] text-slate-600 tabular-nums">
+                    <div className="text-[12px] text-slate-700">
+                      {formatPositionTitle(returnStaffTitle)}
+                    </div>
+                    <div className="text-[12px] text-slate-600 tabular-nums">
                       {request.returnInfo?.staffCheckedAt
                         ? `วันที่ ${formatThaiDateFull(request.returnInfo.staffCheckedAt)}`
-                        : 'วันที่ ............ / ............ / ............'}
+                        : 'วันที่ ........ / ........ / ........'}
                     </div>
                   </div>
-                  <div className="text-center space-y-0.5">
+
+                  <div className="text-center space-y-0.5 break-inside-avoid print-break-avoid">
                     <SignatureSlot
                       state={returnHeadSigState}
                       pendingText="ลงชื่อ ....................................... ผู้รับทราบการคืน"
+                      roleSuffix="ผู้รับทราบการคืน"
                       compact
                     />
-                    <div className="text-[12pt] text-slate-700">ผู้รับทราบการคืน</div>
                     <div>
                       (
                       {request.returnInfo?.headAcknowledgedBy ||
@@ -529,8 +552,13 @@ export function PrintPreviewModal({
                         '...................................'}
                       )
                     </div>
-                    <div className="text-[12pt] text-slate-600">
-                      {request.returnInfo?.headAcknowledgedTitle || getHeadUnitLabel(assignedUnit)}
+                    <div className="text-[12px] text-slate-700">
+                      {formatPositionTitle(returnHeadTitle)}
+                    </div>
+                    <div className="text-[12px] text-slate-600 tabular-nums">
+                      {request.returnInfo?.headAcknowledgedAt
+                        ? `วันที่ ${formatThaiDateFull(request.returnInfo.headAcknowledgedAt)}`
+                        : 'วันที่ ........ / ........ / ........'}
                     </div>
                   </div>
                 </div>
