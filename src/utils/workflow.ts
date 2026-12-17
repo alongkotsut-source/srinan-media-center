@@ -5,6 +5,7 @@ import type {
   HeadUnit,
   NavTab,
   RequestedEquipmentLine,
+  RequesterInfo,
   RequestStatus,
   RequestType,
   ServiceRequest,
@@ -1440,6 +1441,51 @@ export function resolveSignatureRenderState(params: {
     signatureSize: 'md',
   };
 }
+
+export function resolveDepartmentSelection(department?: string): {
+  departmentSelect: string;
+  customDepartment: string;
+} {
+  const clean = (department ?? '').trim();
+  if (!clean) {
+    return { departmentSelect: '', customDepartment: '' };
+  }
+  if ((TEACHER_DEPARTMENTS as readonly string[]).includes(clean)) {
+    return { departmentSelect: clean, customDepartment: '' };
+  }
+  return { departmentSelect: OTHER_DEPARTMENT_VALUE, customDepartment: clean };
+}
+
+/**
+ * Resolves the current user's previously entered RequesterInfo (Section 1 of forms):
+ * 1) Prefers `profileRequester` saved on `users/{emailKey}`,
+ * 2) Falls back to the most recent submitted request matching `currentUserEmail`,
+ * 3) Returns `null` if the user has never submitted any request before.
+ */
+export function resolveSavedRequesterInfo(params: {
+  profileRequester?: RequesterInfo | null;
+  requests: ServiceRequest[];
+  currentUserEmail?: string;
+}): RequesterInfo | null {
+  const p = params.profileRequester;
+  if (p && (p.fullName?.trim() || p.phone?.trim())) {
+    return p;
+  }
+
+  const cleanEmail = normalizeEmailKey(params.currentUserEmail);
+  if (!cleanEmail) return null;
+
+  const ownSorted = params.requests
+    .filter((req) => normalizeEmailKey(req.createdByEmail) === cleanEmail)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+  const latest = ownSorted[0]?.requester;
+  if (latest && (latest.fullName?.trim() || latest.phone?.trim())) {
+    return latest;
+  }
+  return null;
+}
+
 
 
 

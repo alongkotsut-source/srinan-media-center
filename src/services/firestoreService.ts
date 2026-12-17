@@ -19,6 +19,7 @@ import type {
   EquipmentRequest,
   HeadUnit,
   PublicBrandingSettings,
+  RequesterInfo,
   ServiceRequest,
   SignatureSize,
   SystemSettings,
@@ -59,6 +60,7 @@ export interface FirestoreUserProfile {
   department?: string;
   signatureDataUrl?: string;
   signatureSize?: SignatureSize;
+  savedRequesterInfo?: RequesterInfo;
 }
 
 export const FIRESTORE_PATHS = {
@@ -216,6 +218,28 @@ function parseUserProfileDoc(
       ? data.signatureDataUrl.trim()
       : undefined;
 
+  let savedRequesterInfo: RequesterInfo | undefined;
+  if (data.savedRequesterInfo && typeof data.savedRequesterInfo === 'object') {
+    const sr = data.savedRequesterInfo as Record<string, unknown>;
+    const srType = sr.type === 'student' ? 'student' : sr.type === 'teacher' ? 'teacher' : null;
+    const srName = typeof sr.fullName === 'string' ? sr.fullName.trim() : '';
+    const srPhone = typeof sr.phone === 'string' ? sr.phone.trim() : '';
+    if (srType && (srName || srPhone)) {
+      savedRequesterInfo = stripUndefined({
+        type: srType,
+        fullName: srName,
+        phone: srPhone,
+        position: typeof sr.position === 'string' ? sr.position : undefined,
+        department: typeof sr.department === 'string' ? sr.department : undefined,
+        grade: typeof sr.grade === 'string' ? sr.grade : undefined,
+        studentNumber: typeof sr.studentNumber === 'string' ? sr.studentNumber : undefined,
+        studentId: typeof sr.studentId === 'string' ? sr.studentId : undefined,
+        advisorName: typeof sr.advisorName === 'string' ? sr.advisorName : undefined,
+        subject: typeof sr.subject === 'string' ? sr.subject : undefined,
+      });
+    }
+  }
+
   return {
     email: emailKey,
     uid: typeof data.uid === 'string' && data.uid.trim() ? data.uid.trim() : undefined,
@@ -230,6 +254,7 @@ function parseUserProfileDoc(
         : undefined,
     signatureDataUrl: rawSigUrl,
     signatureSize: normalizeSignatureSize(data.signatureSize),
+    savedRequesterInfo,
   };
 }
 
@@ -492,6 +517,27 @@ export async function updateUserSignatureInFirestore(params: {
     await updateDoc(doc(db, FIRESTORE_PATHS.users, emailKey), {
       signatureDataUrl: cleanUrl ? cleanUrl : deleteField(),
       signatureSize: size,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Persists the user's most recently filled requester details on `users/{emailKey}`
+ * so subsequent requests auto-fill Section 1 while staying fully editable.
+ */
+export async function saveUserRequesterInfoInFirestore(
+  email: string,
+  requester: RequesterInfo
+): Promise<void> {
+  const emailKey = normalizeEmailKey(email);
+  if (!isAllowedEmail(emailKey)) return;
+  const path = `${FIRESTORE_PATHS.users}/${emailKey}`;
+  try {
+    await updateDoc(doc(db, FIRESTORE_PATHS.users, emailKey), {
+      savedRequesterInfo: stripUndefined(requester),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

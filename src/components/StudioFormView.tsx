@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
+  RequesterInfo,
   RequesterType,
   ServiceRequest,
   StudioRequest,
@@ -23,6 +24,7 @@ import {
   getStudioSlots,
   isOutsideWorkingHours,
   OTHER_DEPARTMENT_VALUE,
+  resolveDepartmentSelection,
   TEACHER_DEPARTMENTS,
   toDateKey,
 } from '../utils/workflow';
@@ -32,6 +34,7 @@ interface StudioFormViewProps {
   currentUser: UserProfile;
   requests: ServiceRequest[];
   settings: SystemSettings;
+  savedRequesterInfo?: RequesterInfo | null;
   prefillDate?: string;
   onSubmit: (
     payload: Omit<
@@ -55,24 +58,45 @@ function addDaysToIsoDate(isoDate: string, days: number): string {
 export function StudioFormView({
   requests,
   settings,
+  savedRequesterInfo,
   prefillDate,
   onSubmit,
 }: StudioFormViewProps) {
   const initialDate = prefillDate || toDateKey(new Date());
+  const initialDept = resolveDepartmentSelection(savedRequesterInfo?.department);
+  const isRequesterDirtyRef = useRef(false);
 
-  const [requesterType, setRequesterType] = useState<RequesterType>('teacher');
-  const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [requesterType, setRequesterType] = useState<RequesterType>(
+    savedRequesterInfo?.type ?? 'teacher'
+  );
+  const [fullName, setFullName] = useState(savedRequesterInfo?.fullName ?? '');
+  const [phone, setPhone] = useState(savedRequesterInfo?.phone ?? '');
   // Teacher
-  const [position, setPosition] = useState('');
-  const [departmentSelect, setDepartmentSelect] = useState('');
-  const [customDepartment, setCustomDepartment] = useState('');
+  const [position, setPosition] = useState(savedRequesterInfo?.position ?? '');
+  const [departmentSelect, setDepartmentSelect] = useState(initialDept.departmentSelect);
+  const [customDepartment, setCustomDepartment] = useState(initialDept.customDepartment);
   // Student
-  const [grade, setGrade] = useState('');
-  const [studentNumber, setStudentNumber] = useState('');
-  const [studentId, setStudentId] = useState('');
-  const [advisorName, setAdvisorName] = useState('');
-  const [subject, setSubject] = useState('');
+  const [grade, setGrade] = useState(savedRequesterInfo?.grade ?? '');
+  const [studentNumber, setStudentNumber] = useState(savedRequesterInfo?.studentNumber ?? '');
+  const [studentId, setStudentId] = useState(savedRequesterInfo?.studentId ?? '');
+  const [advisorName, setAdvisorName] = useState(savedRequesterInfo?.advisorName ?? '');
+  const [subject, setSubject] = useState(savedRequesterInfo?.subject ?? '');
+
+  useEffect(() => {
+    if (!savedRequesterInfo || isRequesterDirtyRef.current) return;
+    const dept = resolveDepartmentSelection(savedRequesterInfo.department);
+    setRequesterType(savedRequesterInfo.type);
+    setFullName(savedRequesterInfo.fullName || '');
+    setPhone(savedRequesterInfo.phone || '');
+    setPosition(savedRequesterInfo.position || '');
+    setDepartmentSelect(dept.departmentSelect);
+    setCustomDepartment(dept.customDepartment);
+    setGrade(savedRequesterInfo.grade || '');
+    setStudentNumber(savedRequesterInfo.studentNumber || '');
+    setStudentId(savedRequesterInfo.studentId || '');
+    setAdvisorName(savedRequesterInfo.advisorName || '');
+    setSubject(savedRequesterInfo.subject || '');
+  }, [savedRequesterInfo]);
 
   // Studio activity & multi-slot schedule
   const [activityName, setActivityName] = useState('');
@@ -268,9 +292,16 @@ export function StudioFormView({
         {/* Section 1: Requester Information */}
         <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-6 py-4 bg-white border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <h2 className="font-display text-base font-semibold text-[#0F294A]">
-              1. ข้อมูลผู้ขอใช้ห้องสตูดิโอ
-            </h2>
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F294A]">
+                1. ข้อมูลผู้ขอใช้ห้องสตูดิโอ
+              </h2>
+              {savedRequesterInfo && (
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ดึงข้อมูลจากคำขอครั้งก่อนให้อัตโนมัติ (สามารถแก้ไขได้ตามต้องการ)
+                </p>
+              )}
+            </div>
             <div
               role="group"
               aria-label="สถานะผู้ขอใช้ห้องสตูดิโอ"
@@ -278,7 +309,10 @@ export function StudioFormView({
             >
               <button
                 type="button"
-                onClick={() => setRequesterType('teacher')}
+                onClick={() => {
+                  isRequesterDirtyRef.current = true;
+                  setRequesterType('teacher');
+                }}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   requesterType === 'teacher'
                     ? 'bg-[#1D63B8] text-white'
@@ -289,7 +323,10 @@ export function StudioFormView({
               </button>
               <button
                 type="button"
-                onClick={() => setRequesterType('student')}
+                onClick={() => {
+                  isRequesterDirtyRef.current = true;
+                  setRequesterType('student');
+                }}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   requesterType === 'student'
                     ? 'bg-[#1D63B8] text-white'
@@ -310,7 +347,10 @@ export function StudioFormView({
                 id="f02-fullname"
                 type="text"
                 value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
+                onChange={(e) => {
+                  isRequesterDirtyRef.current = true;
+                  setFullName(e.target.value);
+                }}
                 placeholder="กรอกชื่อ-นามสกุล"
                 className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
               />
@@ -324,7 +364,10 @@ export function StudioFormView({
                 id="f02-phone"
                 type="tel"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  isRequesterDirtyRef.current = true;
+                  setPhone(e.target.value);
+                }}
                 placeholder="08X-XXX-XXXX"
                 className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
               />
@@ -340,7 +383,10 @@ export function StudioFormView({
                     id="f02-position"
                     type="text"
                     value={position}
-                    onChange={(e) => setPosition(e.target.value)}
+                    onChange={(e) => {
+                      isRequesterDirtyRef.current = true;
+                      setPosition(e.target.value);
+                    }}
                     placeholder="เช่น ครูชำนาญการ"
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                   />
@@ -352,7 +398,10 @@ export function StudioFormView({
                   <select
                     id="f02-department"
                     value={departmentSelect}
-                    onChange={(e) => setDepartmentSelect(e.target.value)}
+                    onChange={(e) => {
+                      isRequesterDirtyRef.current = true;
+                      setDepartmentSelect(e.target.value);
+                    }}
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                   >
                     <option value="">-- เลือกกลุ่มสาระฯ / กลุ่มงาน --</option>
@@ -369,7 +418,10 @@ export function StudioFormView({
                       type="text"
                       aria-label="ระบุกลุ่มสาระฯ หรือกลุ่มงานอื่นๆ"
                       value={customDepartment}
-                      onChange={(e) => setCustomDepartment(e.target.value)}
+                      onChange={(e) => {
+                        isRequesterDirtyRef.current = true;
+                        setCustomDepartment(e.target.value);
+                      }}
                       placeholder="พิมพ์ระบุกลุ่มงาน / ฝ่าย / หน่วยงาน..."
                       className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                     />
@@ -387,7 +439,10 @@ export function StudioFormView({
                       id="f02-grade"
                       type="text"
                       value={grade}
-                      onChange={(e) => setGrade(e.target.value)}
+                      onChange={(e) => {
+                        isRequesterDirtyRef.current = true;
+                        setGrade(e.target.value);
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                     />
                   </div>
@@ -399,7 +454,10 @@ export function StudioFormView({
                       id="f02-student-no"
                       type="text"
                       value={studentNumber}
-                      onChange={(e) => setStudentNumber(e.target.value)}
+                      onChange={(e) => {
+                        isRequesterDirtyRef.current = true;
+                        setStudentNumber(e.target.value);
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                     />
                   </div>
@@ -412,7 +470,10 @@ export function StudioFormView({
                       type="text"
                       inputMode="numeric"
                       value={studentId}
-                      onChange={(e) => setStudentId(e.target.value)}
+                      onChange={(e) => {
+                        isRequesterDirtyRef.current = true;
+                        setStudentId(e.target.value);
+                      }}
                       placeholder="54321"
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                     />
@@ -426,7 +487,10 @@ export function StudioFormView({
                     id="f02-subject"
                     type="text"
                     value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
+                    onChange={(e) => {
+                      isRequesterDirtyRef.current = true;
+                      setSubject(e.target.value);
+                    }}
                     placeholder="เช่น การผลิตสื่อดิจิทัล"
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                   />
@@ -439,7 +503,10 @@ export function StudioFormView({
                     id="f02-advisor"
                     type="text"
                     value={advisorName}
-                    onChange={(e) => setAdvisorName(e.target.value)}
+                    onChange={(e) => {
+                      isRequesterDirtyRef.current = true;
+                      setAdvisorName(e.target.value);
+                    }}
                     placeholder="ระบุชื่อ-นามสกุลครูที่ปรึกษากิจกรรม (ไม่บังคับ)"
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                   />

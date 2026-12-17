@@ -43,6 +43,7 @@ import {
   replaceRequestWithStockSync,
   resolveUserAccessFromDoc,
   saveSystemSettingsToFirestore,
+  saveUserRequesterInfoInFirestore,
   subscribeAllUsers,
   subscribeEquipment,
   subscribePublicBranding,
@@ -77,6 +78,7 @@ import {
   canEditRequest,
   generateDocNumber,
   getAllowedTabsForRole,
+  resolveSavedRequesterInfo,
 } from './utils/workflow';
 import { AnalyticsView } from './components/AnalyticsView';
 import { DashboardView } from './components/DashboardView';
@@ -602,8 +604,19 @@ export default function App() {
       headUnit: role === 'head' ? effectiveHeadUnit : undefined,
       signatureDataUrl: userProfile?.signatureDataUrl,
       signatureSize: userProfile?.signatureSize,
+      savedRequesterInfo: userProfile?.savedRequesterInfo,
     };
   }, [firebaseUser, userProfile, role, effectiveHeadUnit]);
+
+  const savedRequesterInfo = useMemo(
+    () =>
+      resolveSavedRequesterInfo({
+        profileRequester: userProfile?.savedRequesterInfo,
+        requests,
+        currentUserEmail: currentUser.email,
+      }),
+    [userProfile?.savedRequesterInfo, requests, currentUser.email]
+  );
 
   // --- Firebase Authentication Handlers ---
   const handleGoogleSignIn = async () => {
@@ -726,6 +739,12 @@ export default function App() {
     };
     try {
       await createRequestInFirestore(created);
+      setUserProfile((prev) =>
+        prev ? { ...prev, savedRequesterInfo: payload.requester } : prev
+      );
+      void saveUserRequesterInfoInFirestore(currentUser.email, payload.requester).catch((err) => {
+        console.warn('Could not save requester info to user profile:', err);
+      });
       if (selectedAcademicYear !== 'all' && selectedAcademicYear !== targetYear) {
         setSelectedAcademicYear(targetYear);
       }
@@ -758,6 +777,12 @@ export default function App() {
     };
     try {
       await createRequestInFirestore(created);
+      setUserProfile((prev) =>
+        prev ? { ...prev, savedRequesterInfo: payload.requester } : prev
+      );
+      void saveUserRequesterInfoInFirestore(currentUser.email, payload.requester).catch((err) => {
+        console.warn('Could not save requester info to user profile:', err);
+      });
       if (selectedAcademicYear !== 'all' && selectedAcademicYear !== targetYear) {
         setSelectedAcademicYear(targetYear);
       }
@@ -1738,6 +1763,7 @@ export default function App() {
                 currentUser={currentUser}
                 inventory={inventory}
                 settings={settings}
+                savedRequesterInfo={savedRequesterInfo}
                 onSubmit={handleSubmitEquipmentRequest}
               />
             )}
@@ -1747,6 +1773,7 @@ export default function App() {
                 currentUser={currentUser}
                 requests={requests}
                 settings={settings}
+                savedRequesterInfo={savedRequesterInfo}
                 prefillDate={prefillStudioDate}
                 onSubmit={handleSubmitStudioRequest}
               />

@@ -38,6 +38,7 @@ export interface UserProfile {
   department: string;
   signatureDataUrl?: string;
   signatureSize?: SignatureSize;
+  savedRequesterInfo?: RequesterInfo;
 }
 
 export interface AuthorizedAccount {

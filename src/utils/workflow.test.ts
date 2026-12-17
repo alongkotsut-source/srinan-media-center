@@ -37,7 +37,9 @@ import {
   parseThaiDateToIso,
   parseTypedTime24h,
   resolveAccountByEmail,
+  resolveDepartmentSelection,
   resolveEffectiveRole,
+  resolveSavedRequesterInfo,
   resolveSignatureRenderState,
   resolveUserAccessFromDoc,
   stripUndefined,
@@ -790,6 +792,95 @@ test('signature helpers validate data URLs, map Tailwind sizes, and fall back to
   });
   assert.equal(pendingState.mode, 'pending');
 });
+
+test('resolveSavedRequesterInfo and resolveDepartmentSelection auto-fill from saved profile or latest request only', () => {
+  assert.deepEqual(resolveDepartmentSelection('คณิตศาสตร์'), {
+    departmentSelect: 'คณิตศาสตร์',
+    customDepartment: '',
+  });
+  assert.deepEqual(resolveDepartmentSelection('กลุ่มบริหารทั่วไป'), {
+    departmentSelect: '__other__',
+    customDepartment: 'กลุ่มบริหารทั่วไป',
+  });
+  assert.deepEqual(resolveDepartmentSelection(''), {
+    departmentSelect: '',
+    customDepartment: '',
+  });
+
+  const olderReq: StudioRequest = {
+    id: 'st-old',
+    docNumber: 'ศน.ศส.02-69/001',
+    academicYear: '2569',
+    type: 'studio',
+    status: 'approved',
+    createdAt: '2026-12-01T09:00',
+    createdByEmail: 'teacher01@srinan.ac.th',
+    requester: {
+      type: 'teacher',
+      fullName: 'ครูเก่า',
+      phone: '0810000001',
+      position: 'ครู',
+      department: 'ภาษาไทย',
+    },
+    activityName: 'เก่า',
+    attendeeCount: 2,
+    startDateTime: '2026-12-02T09:00',
+    endDateTime: '2026-12-02T11:00',
+    coordinatorName: 'ครูเก่า',
+    coordinatorPhone: '0810000001',
+  };
+
+  const newerReq: StudioRequest = {
+    ...olderReq,
+    id: 'st-new',
+    docNumber: 'ศน.ศส.02-69/005',
+    createdAt: '2026-12-10T14:00',
+    requester: {
+      type: 'teacher',
+      fullName: 'ครูสมหญิง แก้วใส',
+      phone: '0891234567',
+      position: 'ครูชำนาญการ',
+      department: 'วิทยาศาสตร์และเทคโนโลยี',
+    },
+  };
+
+  // First-time user with zero prior requests -> stays blank (null)
+  assert.equal(
+    resolveSavedRequesterInfo({
+      profileRequester: null,
+      requests: [olderReq, newerReq],
+      currentUserEmail: 'brandnew@srinan.ac.th',
+    }),
+    null
+  );
+
+  // User with prior requests -> falls back to their newest submitted requester info
+  const fromHistory = resolveSavedRequesterInfo({
+    profileRequester: null,
+    requests: [olderReq, newerReq],
+    currentUserEmail: 'TEACHER01@SRINAN.AC.TH',
+  });
+  assert.equal(fromHistory?.fullName, 'ครูสมหญิง แก้วใส');
+  assert.equal(fromHistory?.phone, '0891234567');
+
+  // Saved profile requester takes priority over older history
+  const fromProfile = resolveSavedRequesterInfo({
+    profileRequester: {
+      type: 'student',
+      fullName: 'น.ส.มานี มีใจ',
+      phone: '0822223333',
+      grade: 'ม.5/1',
+      studentNumber: '12',
+      studentId: '12345',
+      subject: 'การสื่อสาร',
+    },
+    requests: [newerReq],
+    currentUserEmail: 'teacher01@srinan.ac.th',
+  });
+  assert.equal(fromProfile?.type, 'student');
+  assert.equal(fromProfile?.fullName, 'น.ส.มานี มีใจ');
+});
+
 
 
 
