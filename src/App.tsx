@@ -14,6 +14,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  PenTool,
   Settings,
   ShieldCheck,
   UserCog,
@@ -30,7 +31,6 @@ import {
 } from './firebase';
 import {
   addEquipmentToFirestore,
-  clearAllOperationalDataInFirestore,
   createRequestInFirestore,
   deleteEquipmentFromFirestore,
   deleteRequestWithStockRestore,
@@ -53,6 +53,7 @@ import {
   updateEquipmentInFirestore,
   updateRequestInFirestore,
   updateRequestWithStockTransaction,
+  updateUserSignatureInFirestore,
   upsertUserRoleInFirestore,
   type FirestoreUserProfile,
 } from './services/firestoreService';
@@ -65,6 +66,7 @@ import type {
   PublicBrandingSettings,
   ReturnCondition,
   ServiceRequest,
+  SignatureSize,
   StudioRequest,
   SystemSettings,
   UserProfile,
@@ -87,6 +89,7 @@ import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { RequestsCenterView } from './components/RequestsCenterView';
 import { SchoolCrest } from './components/SchoolCrest';
 import { SettingsView } from './components/SettingsView';
+import { SignatureModal } from './components/SignatureModal';
 import { StudioFormView } from './components/StudioFormView';
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -227,7 +230,6 @@ export default function App() {
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [dataLoading, setDataLoading] = useState(false);
   const [firestorePermissionNotice, setFirestorePermissionNotice] = useState('');
-  const [isClearingData, setIsClearingData] = useState(false);
 
   // UI & navigation state
   const [viewAsRole, setViewAsRole] = useState<UserRole | null>(null);
@@ -242,6 +244,7 @@ export default function App() {
   );
   const [printTarget, setPrintTarget] = useState<ServiceRequest | null>(null);
   const [editTarget, setEditTarget] = useState<ServiceRequest | null>(null);
+  const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
 
   const showToast = useCallback((message: string, isError = false) => {
@@ -597,6 +600,8 @@ export default function App() {
       department: userProfile?.department || '',
       email,
       headUnit: role === 'head' ? effectiveHeadUnit : undefined,
+      signatureDataUrl: userProfile?.signatureDataUrl,
+      signatureSize: userProfile?.signatureSize,
     };
   }, [firebaseUser, userProfile, role, effectiveHeadUnit]);
 
@@ -716,6 +721,8 @@ export default function App() {
       status: 'pending_staff',
       createdAt: nowIso,
       createdByEmail: currentUser.email,
+      requesterSignatureUrl: userProfile?.signatureDataUrl,
+      requesterSignatureSize: userProfile?.signatureSize,
     };
     try {
       await createRequestInFirestore(created);
@@ -746,6 +753,8 @@ export default function App() {
       status: 'pending_staff',
       createdAt: nowIso,
       createdByEmail: currentUser.email,
+      requesterSignatureUrl: userProfile?.signatureDataUrl,
+      requesterSignatureSize: userProfile?.signatureSize,
     };
     try {
       await createRequestInFirestore(created);
@@ -770,10 +779,13 @@ export default function App() {
         status: 'pending_head',
         staffReview: {
           reviewedBy: currentUser.name || settings.staffOfficerName,
+          reviewedByEmail: currentUser.email,
           reviewedAt: nowIso,
           decision: 'forwarded',
           assignedHeadUnit,
           note,
+          signatureDataUrl: userProfile?.signatureDataUrl,
+          signatureSize: userProfile?.signatureSize,
         },
       });
       showToast('ส่งต่อคำร้องไปยังหัวหน้างานฯ เรียบร้อยแล้ว');
@@ -789,9 +801,12 @@ export default function App() {
         status: 'rejected',
         staffReview: {
           reviewedBy: currentUser.name || settings.staffOfficerName,
+          reviewedByEmail: currentUser.email,
           reviewedAt: nowIso,
           decision: 'rejected',
           note: reason,
+          signatureDataUrl: userProfile?.signatureDataUrl,
+          signatureSize: userProfile?.signatureSize,
         },
       });
       showToast('บันทึกสถานะไม่อนุญาตคำร้องเรียบร้อยแล้ว');
@@ -818,11 +833,14 @@ export default function App() {
           status: target.type === 'equipment' ? 'borrowed' : 'approved',
           headApproval: {
             approvedBy: approverName,
+            approvedByEmail: currentUser.email,
             approverTitle,
             headUnit: unit,
             approvedAt: nowIso,
             decision: 'approved',
             comment,
+            signatureDataUrl: userProfile?.signatureDataUrl,
+            signatureSize: userProfile?.signatureSize,
           },
         },
         target.type === 'equipment' ? -1 : 0
@@ -851,11 +869,14 @@ export default function App() {
         status: 'rejected',
         headApproval: {
           approvedBy: approverName,
+          approvedByEmail: currentUser.email,
           approverTitle,
           headUnit: unit,
           approvedAt: nowIso,
           decision: 'rejected',
           comment: reason,
+          signatureDataUrl: userProfile?.signatureDataUrl,
+          signatureSize: userProfile?.signatureSize,
         },
       });
       showToast(`บันทึกไม่อนุญาตคำร้อง ${target.docNumber} เรียบร้อยแล้ว`);
@@ -896,9 +917,12 @@ export default function App() {
         returnInfo: {
           ...target.returnInfo,
           staffCheckedBy: currentUser.name || settings.staffOfficerName,
+          staffCheckedByEmail: currentUser.email,
           staffCheckedAt: nowIso,
           condition,
           staffNote: note,
+          staffSignatureDataUrl: userProfile?.signatureDataUrl,
+          staffSignatureSize: userProfile?.signatureSize,
         },
       });
       showToast('บันทึกผลตรวจรับคืนแล้ว ส่งต่อหัวหน้างานฯ เพื่อลงนามรับทราบ');
@@ -925,8 +949,11 @@ export default function App() {
           returnInfo: {
             ...target.returnInfo,
             headAcknowledgedBy: approverName,
+            headAcknowledgedByEmail: currentUser.email,
             headAcknowledgedTitle: approverTitle,
             headAcknowledgedAt: nowIso,
+            headSignatureDataUrl: userProfile?.signatureDataUrl,
+            headSignatureSize: userProfile?.signatureSize,
           },
         },
         1
@@ -1049,20 +1076,35 @@ export default function App() {
     }
   };
 
-  const handleClearAllOperationalData = async () => {
-    if (isClearingData || actualRole !== 'admin') return;
-    setIsClearingData(true);
+  const handleSaveUserSignature = async (params: {
+    signatureDataUrl?: string;
+    signatureSize: SignatureSize;
+  }): Promise<boolean> => {
+    if (!currentUser.email) return false;
     try {
-      const result = await clearAllOperationalDataInFirestore(DEFAULT_SYSTEM_SETTINGS);
-      setSettings(DEFAULT_SYSTEM_SETTINGS);
-      setSelectedAcademicYear(DEFAULT_SYSTEM_SETTINGS.activeAcademicYear);
-      showToast(
-        `ล้างข้อมูลใน Firestore เรียบร้อยแล้ว (คำร้อง ${result.deletedRequests} รายการ, อุปกรณ์ ${result.deletedEquipment} รายการ)`
+      await updateUserSignatureInFirestore({
+        email: currentUser.email,
+        signatureDataUrl: params.signatureDataUrl,
+        signatureSize: params.signatureSize,
+      });
+      setUserProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              signatureDataUrl: params.signatureDataUrl,
+              signatureSize: params.signatureSize,
+            }
+          : prev
       );
+      showToast(
+        params.signatureDataUrl
+          ? 'บันทึกลายเซ็นสำหรับพิมพ์เอกสารเรียบร้อยแล้ว'
+          : 'ลบลายเซ็นแล้ว (ระบบจะพิมพ์ชื่อ-นามสกุลลงในช่องลงชื่อแทนเมื่อพิมพ์เอกสาร)'
+      );
+      return true;
     } catch (error) {
-      handleFirestoreActionError('ไม่สามารถล้างข้อมูลใน Firestore ได้', error);
-    } finally {
-      setIsClearingData(false);
+      handleFirestoreActionError('ไม่สามารถบันทึกลายเซ็นของคุณได้', error);
+      return false;
     }
   };
 
@@ -1283,6 +1325,20 @@ export default function App() {
           <div className="pt-3 mt-2 border-t border-white/[0.08] flex flex-col items-center gap-2 w-full px-2.5">
             <button
               type="button"
+              onClick={() => setShowSignatureModal(true)}
+              title="จัดการลายเซ็นพิมพ์เอกสาร"
+              aria-label="จัดการลายเซ็นพิมพ์เอกสาร"
+              className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${
+                userProfile?.signatureDataUrl
+                  ? 'text-[#009EF7] bg-white/[0.08] hover:bg-white/[0.14]'
+                  : 'text-[#7E8299] hover:text-white hover:bg-white/[0.08]'
+              }`}
+            >
+              <PenTool className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSecondarySidebarOpen((v) => !v)}
               data-testid="toggle-secondary-sidebar"
               title={secondarySidebarOpen ? 'ย่อแถบเมนูย่อย' : 'ขยายแถบเมนูย่อย'}
@@ -1361,7 +1417,7 @@ export default function App() {
               })}
             </nav>
 
-            <div className="p-4 border-t border-slate-100 space-y-3 bg-[#FAFCFE]">
+            <div className="p-4 border-t border-slate-100 space-y-2.5 bg-[#FAFCFE]">
               <div className="flex items-center gap-2.5 min-w-0">
                 {firebaseUser?.photoURL ? (
                   <img
@@ -1380,6 +1436,24 @@ export default function App() {
                   <div className="text-slate-500 truncate">{currentUser.email}</div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowSignatureModal(true)}
+                data-testid="sidebar-signature-button"
+                className="w-full px-3 py-2 text-xs font-medium text-[#131540] bg-white hover:bg-[#F1FAFF] border border-slate-200/80 rounded-xl flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <PenTool className="w-3.5 h-3.5 text-[#009EF7] shrink-0" />
+                  <span className="truncate">ลายเซ็นพิมพ์เอกสาร</span>
+                </span>
+                <span
+                  className={`text-[10px] font-semibold shrink-0 ${
+                    userProfile?.signatureDataUrl ? 'text-emerald-600' : 'text-slate-400'
+                  }`}
+                >
+                  {userProfile?.signatureDataUrl ? 'ตั้งค่าแล้ว' : 'ยังไม่ตั้งค่า'}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -1444,7 +1518,18 @@ export default function App() {
               })}
             </nav>
 
-            <div className="p-4 border-t border-white/10">
+            <div className="p-4 border-t border-white/10 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setShowSignatureModal(true);
+                }}
+                className="w-full px-3 py-2 text-xs font-medium text-sky-200 bg-white/[0.06] hover:bg-white/10 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                <span>ลายเซ็นสำหรับพิมพ์เอกสาร</span>
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -1546,6 +1631,16 @@ export default function App() {
                 <span>{ROLE_LABELS[actualRole]}</span>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowSignatureModal(true)}
+              data-testid="topbar-signature-button"
+              className="px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#131540] bg-[#F5F8FA] hover:bg-[#F1FAFF] border border-slate-200/80 transition-colors"
+            >
+              <PenTool className="w-3.5 h-3.5 text-[#009EF7]" />
+              <span className="hidden sm:inline">ลายเซ็น</span>
+            </button>
 
             <button
               type="button"
@@ -1710,8 +1805,6 @@ export default function App() {
                 onSaveSettings={handleSaveSettings}
                 onUpsertUserRole={handleUpsertUserRole}
                 onDeleteUserRole={handleDeleteUserRole}
-                onClearAllOperationalData={handleClearAllOperationalData}
-                isClearingData={isClearingData}
               />
             )}
           </div>
@@ -1733,6 +1826,18 @@ export default function App() {
         />
       )}
 
+      {/* Personal Signature Upload & Sizing Modal (All Accounts) */}
+      {showSignatureModal && (
+        <SignatureModal
+          userName={currentUser.name}
+          userEmail={currentUser.email}
+          initialSignatureUrl={userProfile?.signatureDataUrl}
+          initialSignatureSize={userProfile?.signatureSize}
+          onSave={handleSaveUserSignature}
+          onClose={() => setShowSignatureModal(false)}
+        />
+      )}
+
       {/* Edit Request Modal */}
       {editTarget && (
         <EditRequestModal
@@ -1750,6 +1855,9 @@ export default function App() {
         <PrintPreviewModal
           request={printTarget}
           settings={settings}
+          currentUserEmail={currentUser.email}
+          currentUserSignatureUrl={userProfile?.signatureDataUrl}
+          currentUserSignatureSize={userProfile?.signatureSize}
           onClose={() => setPrintTarget(null)}
         />
       )}

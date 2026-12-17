@@ -44,8 +44,6 @@ interface SettingsViewProps {
     headDepartment?: HeadUnit;
   }) => boolean | void | Promise<boolean | void>;
   onDeleteUserRole: (email: string) => boolean | void | Promise<boolean | void>;
-  onClearAllOperationalData: () => void | Promise<void>;
-  isClearingData?: boolean;
 }
 
 /**
@@ -108,13 +106,10 @@ export function SettingsView({
   onSaveSettings,
   onUpsertUserRole,
   onDeleteUserRole,
-  onClearAllOperationalData,
-  isClearingData = false,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<SystemSettings>(settings);
   const [newYearInput, setNewYearInput] = useState('');
   const [yearError, setYearError] = useState('');
-  const [confirmClearStep, setConfirmClearStep] = useState(false);
 
   // Logo upload state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1185,73 +1180,6 @@ export function SettingsView({
           </button>
         </div>
       </form>
-
-      {/* Section 7: Database Cleanup (Admin Only) */}
-      <section className="bg-white border border-red-200 rounded-2xl shadow-sm overflow-hidden">
-        <div className="px-6 py-4 bg-red-50/70 border-b border-red-100 flex items-center gap-2.5">
-          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-          <h2 className="font-display text-base font-semibold text-red-900">
-            7. ล้างข้อมูลในฐานข้อมูล Cloud Firestore (เริ่มต้นฐานข้อมูลใหม่)
-          </h2>
-        </div>
-
-        <div className="p-6 space-y-4">
-          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-            ใช้สำหรับลบข้อมูลคำร้องทั้งหมด (<span className="font-mono text-xs">requests</span>),
-            รายการอุปกรณ์ทั้งหมด (<span className="font-mono text-xs">equipment</span>) และรีเซ็ตค่าตั้งต้น
-            (<span className="font-mono text-xs">settings/system</span>) ใน Cloud Firestore เพื่อเริ่มต้นใช้งานจริง
-            โดยจะไม่ลบบัญชีผู้ใช้และสิทธิ์ใน <span className="font-mono text-xs">users</span>
-          </p>
-
-          {!confirmClearStep ? (
-            <button
-              type="button"
-              onClick={() => setConfirmClearStep(true)}
-              className="px-4 py-2 text-xs sm:text-sm font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>ล้างข้อมูลคำร้อง อุปกรณ์ และค่าตั้งต้นใน Firestore</span>
-            </button>
-          ) : (
-            <div
-              role="alert"
-              className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3"
-            >
-              <div className="text-xs sm:text-sm font-semibold text-red-900">
-                ยืนยันการล้างข้อมูลทั้งหมดใน Firestore? การดำเนินการนี้ไม่สามารถย้อนกลับได้
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={isClearingData}
-                  onClick={async () => {
-                    await onClearAllOperationalData();
-                    setConfirmClearStep(false);
-                  }}
-                  className="px-4 py-2 text-xs sm:text-sm font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-2 cursor-pointer"
-                >
-                  {isClearingData ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isClearingData ? 'กำลังล้างข้อมูลใน Firestore...' : 'ยืนยันล้างข้อมูลทั้งหมด'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isClearingData}
-                  onClick={() => setConfirmClearStep(false)}
-                  className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl cursor-pointer"
-                >
-                  ยกเลิก
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
     </div>
   );
 }

@@ -19,6 +19,7 @@ import {
   getCurrentEquipmentBorrowers,
   getEquipmentBorrowHistory,
   getEquipmentLoansByDate,
+  getSignatureSizeClasses,
   getThaiPublicHoliday,
   hasPreliminaryApproval,
   isAllowedEmail,
@@ -26,15 +27,18 @@ import {
   isOutsideWorkingHours,
   isRequestCompletedOrPast,
   isSafeImageUrl,
+  isSafeSignatureDataUrl,
   isWeekendOrHoliday,
   normalizeEmailKey,
   normalizeFirestoreRole,
   normalizeHeadDepartment,
+  normalizeSignatureSize,
   paginateItems,
   parseThaiDateToIso,
   parseTypedTime24h,
   resolveAccountByEmail,
   resolveEffectiveRole,
+  resolveSignatureRenderState,
   resolveUserAccessFromDoc,
   stripUndefined,
   validateAcademicYear,
@@ -732,6 +736,61 @@ test('parseThaiDateToIso and parseTypedTime24h support flexible direct typing al
   assert.equal(parseTypedTime24h('25:00'), null);
   assert.equal(parseTypedTime24h('12:75'), null);
 });
+
+test('signature helpers validate data URLs, map Tailwind sizes, and fall back to printed name when unsigned', () => {
+  const validSig = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.equal(isSafeSignatureDataUrl(validSig), true);
+  assert.equal(isSafeSignatureDataUrl('https://example.com/sig.png'), false);
+  assert.equal(isSafeSignatureDataUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+
+  assert.equal(normalizeSignatureSize('lg'), 'lg');
+  assert.equal(normalizeSignatureSize('unknown'), 'md');
+  assert.equal(getSignatureSizeClasses('xs').includes('max-h-7'), true);
+  assert.equal(getSignatureSizeClasses('xl').includes('max-h-16'), true);
+
+  // Acted without signature -> prints full name inside signature slot
+  const noSigState = resolveSignatureRenderState({
+    hasActed: true,
+    signerName: 'ครูสมศรี ใจดี',
+    actorEmail: 'somsri@srinan.ac.th',
+    currentUserEmail: 'other@srinan.ac.th',
+  });
+  assert.equal(noSigState.mode, 'name');
+  assert.equal(noSigState.printedName, 'ครูสมศรี ใจดี');
+
+  // Acted with snapshot signature -> renders image with chosen size
+  const snapSigState = resolveSignatureRenderState({
+    hasActed: true,
+    snapUrl: validSig,
+    snapSize: 'lg',
+    signerName: 'ครูสมศรี ใจดี',
+    actorEmail: 'somsri@srinan.ac.th',
+    currentUserEmail: 'other@srinan.ac.th',
+  });
+  assert.equal(snapSigState.mode, 'image');
+  assert.equal(snapSigState.signatureUrl, validSig);
+  assert.equal(snapSigState.signatureSize, 'lg');
+
+  // Current user is the actor and uploaded a new signature later -> live signature updates preview
+  const liveActorState = resolveSignatureRenderState({
+    hasActed: true,
+    signerName: 'ครูสมศรี ใจดี',
+    actorEmail: 'somsri@srinan.ac.th',
+    currentUserEmail: 'SOMSRI@srinan.ac.th',
+    currentUserSignatureUrl: validSig,
+    currentUserSignatureSize: 'sm',
+  });
+  assert.equal(liveActorState.mode, 'image');
+  assert.equal(liveActorState.signatureSize, 'sm');
+
+  // Not yet reviewed/approved -> stays pending dots
+  const pendingState = resolveSignatureRenderState({
+    hasActed: false,
+    signerName: 'เจ้าหน้าที่เริ่มต้น',
+  });
+  assert.equal(pendingState.mode, 'pending');
+});
+
 
 
 

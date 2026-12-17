@@ -8,6 +8,7 @@ import type {
   RequestStatus,
   RequestType,
   ServiceRequest,
+  SignatureSize,
   StudioRequest,
   TimeSlot,
   UserRole,
@@ -1298,6 +1299,148 @@ export function deduplicateAuthorizedAccounts(
   }
   return result;
 }
+
+export interface SignatureSizeOption {
+  value: SignatureSize;
+  label: string;
+  description: string;
+  imageClasses: string;
+}
+
+export const SIGNATURE_SIZE_OPTIONS: SignatureSizeOption[] = [
+  {
+    value: 'xs',
+    label: 'เล็กมาก',
+    description: 'กะทัดรัด',
+    imageClasses: 'max-h-7 max-w-[96px]',
+  },
+  {
+    value: 'sm',
+    label: 'เล็ก',
+    description: 'พอดีช่องแคบ',
+    imageClasses: 'max-h-9 max-w-[120px]',
+  },
+  {
+    value: 'md',
+    label: 'กลาง',
+    description: 'มาตรฐาน A4',
+    imageClasses: 'max-h-11 max-w-[148px]',
+  },
+  {
+    value: 'lg',
+    label: 'ใหญ่',
+    description: 'ชัดเจน',
+    imageClasses: 'max-h-14 max-w-[172px]',
+  },
+  {
+    value: 'xl',
+    label: 'ใหญ่มาก',
+    description: 'เต็มกรอบช่อง',
+    imageClasses: 'max-h-16 max-w-[196px]',
+  },
+];
+
+export function normalizeSignatureSize(raw: unknown): SignatureSize {
+  if (raw === 'xs' || raw === 'sm' || raw === 'md' || raw === 'lg' || raw === 'xl') {
+    return raw;
+  }
+  return 'md';
+}
+
+export function getSignatureSizeClasses(size?: SignatureSize): string {
+  const normalized = normalizeSignatureSize(size);
+  return (
+    SIGNATURE_SIZE_OPTIONS.find((opt) => opt.value === normalized)?.imageClasses ??
+    'max-h-11 max-w-[148px]'
+  );
+}
+
+export function isSafeSignatureDataUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  return (
+    /^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed) &&
+    trimmed.length <= 260_000
+  );
+}
+
+export interface SignatureRenderState {
+  mode: 'image' | 'name' | 'pending';
+  signatureUrl?: string;
+  signatureSize: SignatureSize;
+  printedName?: string;
+}
+
+export function resolveSignatureRenderState(params: {
+  hasActed: boolean;
+  snapUrl?: string;
+  snapSize?: SignatureSize;
+  signerName?: string;
+  actorEmail?: string;
+  currentUserEmail?: string;
+  currentUserSignatureUrl?: string;
+  currentUserSignatureSize?: SignatureSize;
+}): SignatureRenderState {
+  const cleanSignerName = params.signerName?.trim() || '';
+  if (!params.hasActed) {
+    return {
+      mode: 'pending',
+      signatureSize: 'md',
+    };
+  }
+
+  const cleanCurrentEmail = normalizeEmailKey(params.currentUserEmail);
+  const cleanActorEmail = normalizeEmailKey(params.actorEmail);
+  const isCurrentUserActor = Boolean(
+    cleanCurrentEmail && cleanActorEmail && cleanCurrentEmail === cleanActorEmail
+  );
+
+  if (isCurrentUserActor) {
+    if (isSafeSignatureDataUrl(params.currentUserSignatureUrl)) {
+      return {
+        mode: 'image',
+        signatureUrl: params.currentUserSignatureUrl!.trim(),
+        signatureSize: normalizeSignatureSize(params.currentUserSignatureSize),
+        printedName: cleanSignerName || undefined,
+      };
+    }
+    if (cleanSignerName) {
+      return {
+        mode: 'name',
+        signatureSize: normalizeSignatureSize(params.currentUserSignatureSize),
+        printedName: cleanSignerName,
+      };
+    }
+    return {
+      mode: 'pending',
+      signatureSize: 'md',
+    };
+  }
+
+  if (isSafeSignatureDataUrl(params.snapUrl)) {
+    return {
+      mode: 'image',
+      signatureUrl: params.snapUrl!.trim(),
+      signatureSize: normalizeSignatureSize(params.snapSize),
+      printedName: cleanSignerName || undefined,
+    };
+  }
+
+  if (cleanSignerName) {
+    return {
+      mode: 'name',
+      signatureSize: normalizeSignatureSize(params.snapSize),
+      printedName: cleanSignerName,
+    };
+  }
+
+  return {
+    mode: 'pending',
+    signatureSize: 'md',
+  };
+}
+
 
 
 

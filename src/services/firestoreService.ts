@@ -4,7 +4,6 @@ import {
   deleteField,
   doc,
   getDoc,
-  getDocs,
   limit,
   onSnapshot,
   query,
@@ -12,7 +11,6 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -22,15 +20,18 @@ import type {
   HeadUnit,
   PublicBrandingSettings,
   ServiceRequest,
+  SignatureSize,
   SystemSettings,
   UserRole,
 } from '../types';
 import {
   isAllowedEmail,
   isSafeImageUrl,
+  isSafeSignatureDataUrl,
   normalizeEmailKey,
   normalizeFirestoreRole,
   normalizeHeadDepartment,
+  normalizeSignatureSize,
   resolveUserAccessFromDoc,
   stripUndefined,
   UNAUTHORIZED_EMAIL_MESSAGE,
@@ -56,6 +57,8 @@ export interface FirestoreUserProfile {
   headDepartment?: HeadUnit; // Stored separately for Head sub-department
   title?: string;
   department?: string;
+  signatureDataUrl?: string;
+  signatureSize?: SignatureSize;
 }
 
 export const FIRESTORE_PATHS = {
@@ -208,6 +211,11 @@ function parseUserProfileDoc(
       ? data.name.trim()
       : emailKey.split('@')[0] || '';
 
+  const rawSigUrl =
+    typeof data.signatureDataUrl === 'string' && isSafeSignatureDataUrl(data.signatureDataUrl)
+      ? data.signatureDataUrl.trim()
+      : undefined;
+
   return {
     email: emailKey,
     uid: typeof data.uid === 'string' && data.uid.trim() ? data.uid.trim() : undefined,
@@ -220,6 +228,8 @@ function parseUserProfileDoc(
       typeof data.department === 'string' && data.department.trim()
         ? data.department.trim()
         : undefined,
+    signatureDataUrl: rawSigUrl,
+    signatureSize: normalizeSignatureSize(data.signatureSize),
   };
 }
 
@@ -458,6 +468,37 @@ export async function deleteUserRoleFromFirestore(email: string): Promise<void> 
   }
 }
 
+/**
+ * Updates the current user's personal signature image & display size directly on `users/{emailKey}`
+ * without touching `role` or `headDepartment` (allowed for all authenticated `@srinan.ac.th` users).
+ */
+export async function updateUserSignatureInFirestore(params: {
+  email: string;
+  signatureDataUrl?: string;
+  signatureSize: SignatureSize;
+}): Promise<void> {
+  const emailKey = normalizeEmailKey(params.email);
+  if (!isAllowedEmail(emailKey)) {
+    throw new Error(UNAUTHORIZED_EMAIL_MESSAGE);
+  }
+  const path = `${FIRESTORE_PATHS.users}/${emailKey}`;
+  const cleanUrl =
+    params.signatureDataUrl && isSafeSignatureDataUrl(params.signatureDataUrl)
+      ? params.signatureDataUrl.trim()
+      : '';
+  const size = normalizeSignatureSize(params.signatureSize);
+
+  try {
+    await updateDoc(doc(db, FIRESTORE_PATHS.users, emailKey), {
+      signatureDataUrl: cleanUrl ? cleanUrl : deleteField(),
+      signatureSize: size,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function saveSystemSettingsToFirestore(settings: SystemSettings): Promise<void> {
   const sanitizedSettings: SystemSettings = {
     schoolName: settings.schoolName,
@@ -672,52 +713,5 @@ export async function deleteEquipmentFromFirestore(id: string): Promise<void> {
     await deleteDoc(doc(db, FIRESTORE_PATHS.equipment, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-/**
- * Admin cleanup helper: removes all documents in `requests` and `equipment`
- * and resets `settings/system` to clean defaults (never deletes `users/{uid}`).
- */
-export async function clearAllOperationalDataInFirestore(
-  cleanSettings: SystemSettings
-): Promise<{ deletedRequests: number; deletedEquipment: number }> {
-  try {
-    const [reqSnap, equipSnap] = await Promise.all([
-      getDocs(collection(db, FIRESTORE_PATHS.requests)),
-      getDocs(collection(db, FIRESTORE_PATHS.equipment)),
-    ]);
-
-    const refsToDelete = [
-      ...reqSnap.docs.map((d) => d.ref),
-      ...equipSnap.docs.map((d) => d.ref),
-    ];
-
-    const BATCH_LIMIT = 400;
-    for (let i = 0; i < refsToDelete.length; i += BATCH_LIMIT) {
-      const batch = writeBatch(db);
-      for (const ref of refsToDelete.slice(i, i + BATCH_LIMIT)) {
-        batch.delete(ref);
-      }
-      await batch.commit();
-    }
-
-    await setDoc(doc(db, 'settings', 'system'), stripUndefined(cleanSettings));
-
-    try {
-      await setDoc(
-        doc(db, 'settings', 'public'),
-        stripUndefined(extractPublicBranding(cleanSettings))
-      );
-    } catch {
-      // Ignore if public branding rules are not yet deployed
-    }
-
-    return {
-      deletedRequests: reqSnap.size,
-      deletedEquipment: equipSnap.size,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, 'batch:clear-operational-data');
   }
 }

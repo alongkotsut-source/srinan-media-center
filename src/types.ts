@@ -27,6 +27,8 @@ export type NavTab =
   | 'analytics'
   | 'settings';
 
+export type SignatureSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+
 export interface UserProfile {
   email: string;
   name: string;
@@ -34,6 +36,8 @@ export interface UserProfile {
   headUnit?: HeadUnit;
   title: string;
   department: string;
+  signatureDataUrl?: string;
+  signatureSize?: SignatureSize;
 }
 
 export interface AuthorizedAccount {
@@ -88,30 +92,42 @@ export interface TimeSlot {
 
 export interface StaffReviewInfo {
   reviewedBy: string;
+  reviewedByEmail?: string;
   reviewedAt: string;
   decision: 'forwarded' | 'rejected';
   assignedHeadUnit?: HeadUnit;
   note: string;
+  signatureDataUrl?: string;
+  signatureSize?: SignatureSize;
 }
 
 export interface HeadApprovalInfo {
   approvedBy: string;
+  approvedByEmail?: string;
   approverTitle: string;
   headUnit: HeadUnit;
   approvedAt: string;
   decision: 'approved' | 'rejected';
   comment: string;
+  signatureDataUrl?: string;
+  signatureSize?: SignatureSize;
 }
 
 export interface ReturnWorkflowInfo {
   initiatedAt?: string;
   staffCheckedBy?: string;
+  staffCheckedByEmail?: string;
   staffCheckedAt?: string;
   condition?: ReturnCondition;
   staffNote?: string;
+  staffSignatureDataUrl?: string;
+  staffSignatureSize?: SignatureSize;
   headAcknowledgedBy?: string;
+  headAcknowledgedByEmail?: string;
   headAcknowledgedTitle?: string;
   headAcknowledgedAt?: string;
+  headSignatureDataUrl?: string;
+  headSignatureSize?: SignatureSize;
 }
 
 export interface BaseRequest {
@@ -123,6 +139,8 @@ export interface BaseRequest {
   createdAt: string;
   createdByEmail: string;
   requester: RequesterInfo;
+  requesterSignatureUrl?: string;
+  requesterSignatureSize?: SignatureSize;
   staffReview?: StaffReviewInfo;
   headApproval?: HeadApprovalInfo;
 }
