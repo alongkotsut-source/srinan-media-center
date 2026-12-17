@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -12,6 +12,7 @@ import {
   Video,
 } from 'lucide-react';
 import type { EquipmentItem, ServiceRequest, SystemSettings } from '../types';
+import { isSafeImageUrl } from '../utils/workflow';
 import { SchoolCrest } from './SchoolCrest';
 
 import heroStudioImage from '../assets/images/hero_media_studio_1797521108304.jpg';
@@ -64,7 +65,16 @@ export function LandingView({
   onGoogleSignIn,
   onEnterPreview,
 }: LandingViewProps) {
+  const customHeroUrl =
+    settings.landingHeroImageUrl && isSafeImageUrl(settings.landingHeroImageUrl)
+      ? settings.landingHeroImageUrl.trim()
+      : '';
+  const heroImageSrc = customHeroUrl || HERO_STUDIO_IMAGE;
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [heroImageSrc]);
 
   const totalUnits = inventory.reduce((sum, item) => sum + item.totalQty, 0);
   const availableUnits = inventory.reduce((sum, item) => sum + item.availableQty, 0);
@@ -214,7 +224,7 @@ export function LandingView({
               <div className="relative w-full min-h-[360px] sm:min-h-[390px] lg:min-h-[420px] rounded-2xl overflow-hidden shadow-lg border border-slate-200/80 bg-[#131540] flex flex-col justify-end">
                 {!imgFailed ? (
                   <img
-                    src={HERO_STUDIO_IMAGE}
+                    src={heroImageSrc}
                     alt="ห้องสตูดิโอและศูนย์พัฒนาสื่อ นวัตกรรม เทคโนโลยีทางการศึกษา โรงเรียนสตรีศรีน่าน"
                     referrerPolicy="no-referrer"
                     onError={() => setImgFailed(true)}
@@ -246,10 +256,10 @@ export function LandingView({
                     </div>
                     <div className="text-left sm:text-right tabular-nums shrink-0">
                       <div className="font-display text-xl sm:text-2xl font-bold text-white">
-                        {hasLiveStats ? `${availableUnits} / ${totalUnits}` : 'Cloud Live'}
+                        {hasLiveStats ? `${availableUnits} / ${totalUnits}` : 'เปิดให้บริการ'}
                       </div>
                       <div className="text-xs text-slate-300">
-                        {hasLiveStats ? 'ชิ้นพร้อมยืมในคลัง' : 'เชื่อมต่อฐานข้อมูลแบบเรียลไทม์'}
+                        {hasLiveStats ? 'ชิ้นพร้อมยืมในคลัง' : 'ยื่นคำร้องและเช็กคิวออนไลน์'}
                       </div>
                     </div>
                   </div>
@@ -331,18 +341,8 @@ export function LandingView({
                   พร้อมระบบตัดสต็อกและแจ้งเตือนกำหนดคืนอัตโนมัติ
                 </p>
               </div>
-              <div className="relative space-y-2 pt-3 border-t border-white/10">
-                <div className="flex items-center justify-between text-xs text-slate-300 tabular-nums">
-                  <span>คลังอุปกรณ์ที่รองรับ</span>
-                  <span className="font-semibold text-white">
-                    {hasLiveStats
-                      ? `${inventory.length} รายการ · ${totalUnits} ชิ้น`
-                      : 'ฐานข้อมูล Cloud Firestore'}
-                  </span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
-                  <div className="h-full w-4/5 rounded-full bg-gradient-to-r from-[#F1416C] to-[#009EF7]" />
-                </div>
+              <div className="relative pt-3 border-t border-white/10 text-xs text-slate-300">
+                ตรวจสอบสถานะอุปกรณ์และแจ้งคืนผ่านระบบออนไลน์
               </div>
             </div>
 

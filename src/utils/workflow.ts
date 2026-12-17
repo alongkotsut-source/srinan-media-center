@@ -1163,3 +1163,79 @@ export function resolveEffectiveRole(
   return { role: 'user', account: null };
 }
 
+/**
+ * Validates that a custom image source is strictly either an https:// URL
+ * or a safe raster image data URL (png/jpeg/webp) — blocking javascript:, http:, and SVG scripts.
+ */
+export function isSafeImageUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.length <= 700_000;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Enforces strict 1-email = 1-role uniqueness (case-insensitive), keeping the first entry per email.
+ */
+export function deduplicateAuthorizedAccounts(
+  accounts: AuthorizedAccount[]
+): AuthorizedAccount[] {
+  const seen = new Set<string>();
+  const result: AuthorizedAccount[] = [];
+  for (const acc of accounts) {
+    const cleanEmail = acc.email.trim().toLowerCase();
+    if (!cleanEmail || seen.has(cleanEmail)) continue;
+    seen.add(cleanEmail);
+    result.push({
+      ...acc,
+      email: cleanEmail,
+      headUnit: acc.role === 'head' ? acc.headUnit || 'media_head' : undefined,
+    });
+  }
+  return result;
+}
+
+/**
+ * Resolves the single authoritative role & headUnit for an authenticated @srinan.ac.th account:
+ * - If Admin explicitly configured this email in Settings (`authorizedAccounts`), use that single role.
+ * - Otherwise, preserve the role stored in `users/{uid}` (e.g., an Admin promoted in Firebase Console).
+ */
+export function resolveFinalUserAccess(params: {
+  email: string | null | undefined;
+  userDocRole?: UserRole | null;
+  userDocHeadUnit?: HeadUnit;
+  authorizedAccounts: AuthorizedAccount[];
+}): { role: UserRole; headUnit?: HeadUnit; matchedAccount: AuthorizedAccount | null } {
+  if (!isAllowedEmail(params.email)) {
+    return { role: 'user', matchedAccount: null };
+  }
+  const cleanEmail = (params.email ?? '').trim().toLowerCase();
+  const matched =
+    params.authorizedAccounts.find((acc) => acc.email.trim().toLowerCase() === cleanEmail) ?? null;
+
+  if (matched) {
+    const normalizedRole = normalizeFirestoreRole(matched.role) ?? 'user';
+    return {
+      role: normalizedRole,
+      headUnit: normalizedRole === 'head' ? matched.headUnit || 'media_head' : undefined,
+      matchedAccount: matched,
+    };
+  }
+
+  const docRole = normalizeFirestoreRole(params.userDocRole) ?? 'user';
+  return {
+    role: docRole,
+    headUnit: docRole === 'head' ? params.userDocHeadUnit || 'media_head' : undefined,
+    matchedAccount: null,
+  };
+}
+
+

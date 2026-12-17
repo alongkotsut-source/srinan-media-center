@@ -47,6 +47,7 @@ interface RequestsCenterViewProps {
   requests: ServiceRequest[];
   role: UserRole;
   headUnit: HeadUnit;
+  canSwitchHeadUnit?: boolean;
   currentUserEmail: string;
   selectedAcademicYear: string;
   settings: SystemSettings;
@@ -152,6 +153,7 @@ export function RequestsCenterView({
   requests,
   role,
   headUnit,
+  canSwitchHeadUnit = false,
   currentUserEmail,
   selectedAcademicYear,
   settings,
@@ -298,8 +300,8 @@ export function RequestsCenterView({
             </>
           )}
 
-          {/* When in Head role, let user toggle which Head unit they are acting as */}
-          {role === 'head' && (
+          {/* Head approval unit: locked for actual Head accounts; switchable only in Admin preview */}
+          {role === 'head' && canSwitchHeadUnit && (
             <div className="inline-flex p-1 bg-slate-200/70 rounded-lg self-start">
               <button
                 type="button"
@@ -325,6 +327,13 @@ export function RequestsCenterView({
                 หัวหน้างานโสตทัศนศึกษา
                 {settings.avHeadName ? ` (${settings.avHeadName})` : ''}
               </button>
+            </div>
+          )}
+          {role === 'head' && !canSwitchHeadUnit && (
+            <div className="px-3 py-1.5 text-xs font-semibold text-[#0F294A] bg-slate-100 border border-slate-200 rounded-lg self-start whitespace-nowrap">
+              {headUnit === 'av_head'
+                ? `หัวหน้างานโสตทัศนศึกษา${settings.avHeadName ? ` (${settings.avHeadName})` : ''}`
+                : `หัวหน้างานศูนย์พัฒนาสื่อฯ${settings.mediaHeadName ? ` (${settings.mediaHeadName})` : ''}`}
             </div>
           )}
         </div>

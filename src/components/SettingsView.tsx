@@ -4,9 +4,12 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  Image as ImageIcon,
   ImagePlus,
+  Link2,
   Loader2,
   Plus,
+  RotateCcw,
   Save,
   Star,
   Trash2,
@@ -15,23 +18,90 @@ import {
 } from 'lucide-react';
 import type { AuthorizedAccount, HeadUnit, SystemSettings, UserRole } from '../types';
 import {
+  deduplicateAuthorizedAccounts,
   getHeadUnitLabel,
   getRoleLabel,
+  isSafeImageUrl,
   validateAcademicYear,
   validateSchoolEmail,
 } from '../utils/workflow';
 import { SchoolCrest } from './SchoolCrest';
+import defaultHeroStudioImage from '../assets/images/hero_media_studio_1797521108304.jpg';
 
 interface SettingsViewProps {
   settings: SystemSettings;
+  currentUserEmail: string;
   onSaveSettings: (next: SystemSettings) => void | Promise<void>;
+  onSyncAccountRole: (
+    nextSettings: SystemSettings,
+    account: AuthorizedAccount
+  ) => void | Promise<void>;
+  onRemoveAccountRole: (
+    nextSettings: SystemSettings,
+    removedEmail: string
+  ) => void | Promise<void>;
   onClearAllOperationalData: () => void | Promise<void>;
   isClearingData?: boolean;
 }
 
+/**
+ * Compresses an uploaded image file via HTMLCanvasElement into a compact JPEG data URL
+ * so it fits well inside Firestore's 1 MiB document size budget.
+ */
+function compressImageFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) {
+        reject(new Error('ไฟล์รูปภาพไม่ถูกต้อง'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => reject(new Error('ไม่สามารถประมวลผลไฟล์รูปภาพนี้ได้'));
+      img.onload = () => {
+        const MAX_WIDTH = 1280;
+        const MAX_HEIGHT = 760;
+        let { width, height } = img;
+        const scale = Math.min(1, MAX_WIDTH / width, MAX_HEIGHT / height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('เบราว์เซอร์ไม่รองรับการบีบอัดรูปภาพ'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        let quality = 0.82;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > 480_000 && quality > 0.45) {
+          quality -= 0.1;
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        if (dataUrl.length > 650_000) {
+          reject(new Error('ขนาดไฟล์หลังบีบอัดยังใหญ่เกินไป กรุณาเลือกภาพที่ขนาดเล็กลงหรือใช้ลิงก์ URL'));
+          return;
+        }
+        resolve(dataUrl);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function SettingsView({
   settings,
+  currentUserEmail,
   onSaveSettings,
+  onSyncAccountRole,
+  onRemoveAccountRole,
   onClearAllOperationalData,
   isClearingData = false,
 }: SettingsViewProps) {
@@ -40,13 +110,30 @@ export function SettingsView({
   const [yearError, setYearError] = useState('');
   const [confirmClearStep, setConfirmClearStep] = useState(false);
 
-  useEffect(() => {
-    setDraft(settings);
-  }, [settings]);
-
   // Logo upload state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [logoError, setLogoError] = useState('');
+
+  // Landing Hero Image state (Upload + URL)
+  const heroFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [heroUrlInput, setHeroUrlInput] = useState(() =>
+    settings.landingHeroImageUrl && !settings.landingHeroImageUrl.startsWith('data:')
+      ? settings.landingHeroImageUrl
+      : ''
+  );
+  const [heroImageError, setHeroImageError] = useState('');
+  const [isProcessingHero, setIsProcessingHero] = useState(false);
+  const [heroPreviewFailed, setHeroPreviewFailed] = useState(false);
+
+  useEffect(() => {
+    setDraft(settings);
+    if (settings.landingHeroImageUrl && !settings.landingHeroImageUrl.startsWith('data:')) {
+      setHeroUrlInput(settings.landingHeroImageUrl);
+    } else if (!settings.landingHeroImageUrl) {
+      setHeroUrlInput('');
+    }
+    setHeroPreviewFailed(false);
+  }, [settings]);
 
   // New authorized account state
   const [accName, setAccName] = useState('');
@@ -55,8 +142,11 @@ export function SettingsView({
   const [accRole, setAccRole] = useState<UserRole>('staff');
   const [accHeadUnit, setAccHeadUnit] = useState<HeadUnit>('media_head');
   const [accError, setAccError] = useState('');
+  const [syncingAccountEmail, setSyncingAccountEmail] = useState('');
 
   const [savedNotice, setSavedNotice] = useState(false);
+
+  const normalizedCurrentAdminEmail = currentUserEmail.trim().toLowerCase();
 
   const flashSaved = () => {
     setSavedNotice(true);
@@ -132,8 +222,67 @@ export function SettingsView({
     flashSaved();
   };
 
-  // --- Authorized Account / Staff & Role Email handlers ---
-  const handleAddAccount = () => {
+  // --- Landing Hero Image handlers (Upload + HTTPS URL) ---
+  const handleHeroFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setHeroImageError('กรุณาเลือกไฟล์รูปภาพ PNG, JPG หรือ WebP เท่านั้น');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setHeroImageError('ขนาดไฟล์ต้นฉบับต้องไม่เกิน 10 MB');
+      return;
+    }
+    setIsProcessingHero(true);
+    setHeroImageError('');
+    try {
+      const compressedDataUrl = await compressImageFileToDataUrl(file);
+      const updated: SystemSettings = { ...draft, landingHeroImageUrl: compressedDataUrl };
+      setDraft(updated);
+      setHeroUrlInput('');
+      setHeroPreviewFailed(false);
+      await onSaveSettings(updated);
+      flashSaved();
+    } catch (err) {
+      setHeroImageError(err instanceof Error ? err.message : 'ไม่สามารถประมวลผลรูปภาพได้');
+    } finally {
+      setIsProcessingHero(false);
+      if (heroFileInputRef.current) heroFileInputRef.current.value = '';
+    }
+  };
+
+  const handleApplyHeroUrl = async () => {
+    const cleaned = heroUrlInput.trim();
+    if (!cleaned) {
+      setHeroImageError('กรุณาวางลิงก์ URL รูปภาพที่ขึ้นต้นด้วย https://');
+      return;
+    }
+    if (!isSafeImageUrl(cleaned) || cleaned.startsWith('data:')) {
+      setHeroImageError('ลิงก์รูปภาพไม่ถูกต้อง กรุณาใช้ลิงก์ URL ที่ขึ้นต้นด้วย https:// เท่านั้น');
+      return;
+    }
+    setHeroImageError('');
+    setHeroPreviewFailed(false);
+    const updated: SystemSettings = { ...draft, landingHeroImageUrl: cleaned };
+    setDraft(updated);
+    await onSaveSettings(updated);
+    flashSaved();
+  };
+
+  const handleResetHeroImage = async () => {
+    const updated: SystemSettings = { ...draft, landingHeroImageUrl: '' };
+    setDraft(updated);
+    setHeroUrlInput('');
+    setHeroImageError('');
+    setHeroPreviewFailed(false);
+    if (heroFileInputRef.current) heroFileInputRef.current.value = '';
+    await onSaveSettings(updated);
+    flashSaved();
+  };
+
+  // --- Authorized Account / Staff & Role Email handlers (strict 1 email = 1 role + instant Firestore sync) ---
+  const handleAddAccount = async () => {
     const emailClean = accEmail.trim().toLowerCase();
     if (!accName.trim()) {
       setAccError('กรุณากรอกชื่อ-นามสกุล');
@@ -143,8 +292,14 @@ export function SettingsView({
       setAccError('กรุณากรอกอีเมลสถาบันที่ลงท้ายด้วย @srinan.ac.th เท่านั้น');
       return;
     }
-    if (draft.authorizedAccounts.some((a) => a.email.toLowerCase() === emailClean)) {
-      setAccError(`อีเมล ${emailClean} มีอยู่ในรายการสิทธิ์แล้ว`);
+    if (draft.authorizedAccounts.some((a) => a.email.trim().toLowerCase() === emailClean)) {
+      setAccError(
+        `อีเมล ${emailClean} มีอยู่ในรายการแล้ว (1 บัญชีมีได้เพียง 1 สิทธิ์ กรุณาแก้ไขสิทธิ์จากแถวเดิมในตารางด้านล่าง)`
+      );
+      return;
+    }
+    if (emailClean === normalizedCurrentAdminEmail && accRole !== 'admin') {
+      setAccError('ไม่สามารถลดสิทธิ์ผู้ดูแลระบบของบัญชีที่คุณกำลังใช้งานอยู่ได้');
       return;
     }
 
@@ -160,42 +315,81 @@ export function SettingsView({
 
     const updated: SystemSettings = {
       ...draft,
-      authorizedAccounts: [created, ...draft.authorizedAccounts],
+      authorizedAccounts: deduplicateAuthorizedAccounts([created, ...draft.authorizedAccounts]),
     };
     setDraft(updated);
-    onSaveSettings(updated);
-    setAccName('');
-    setAccTitle('');
-    setAccEmail('');
     setAccError('');
-    flashSaved();
+    setSyncingAccountEmail(emailClean);
+    try {
+      await onSyncAccountRole(updated, created);
+      setAccName('');
+      setAccTitle('');
+      setAccEmail('');
+      flashSaved();
+    } finally {
+      setSyncingAccountEmail('');
+    }
   };
 
-  const handleUpdateAccountRole = (id: string, nextRole: UserRole) => {
+  const handleUpdateAccountRole = async (
+    id: string,
+    nextRole: UserRole,
+    nextHeadUnit?: HeadUnit
+  ) => {
+    const target = draft.authorizedAccounts.find((acc) => acc.id === id);
+    if (!target) return;
+    const cleanEmail = target.email.trim().toLowerCase();
+    if (cleanEmail === normalizedCurrentAdminEmail && nextRole !== 'admin') {
+      setAccError('ไม่สามารถลดสิทธิ์ผู้ดูแลระบบของบัญชีที่คุณกำลังใช้งานอยู่ได้');
+      return;
+    }
+
+    const updatedAccount: AuthorizedAccount = {
+      ...target,
+      email: cleanEmail,
+      role: nextRole,
+      headUnit: nextRole === 'head' ? nextHeadUnit || target.headUnit || 'media_head' : undefined,
+    };
+
     const updated: SystemSettings = {
       ...draft,
-      authorizedAccounts: draft.authorizedAccounts.map((acc) =>
-        acc.id === id
-          ? {
-              ...acc,
-              role: nextRole,
-              headUnit: nextRole === 'head' ? acc.headUnit || 'media_head' : undefined,
-            }
-          : acc
+      authorizedAccounts: deduplicateAuthorizedAccounts(
+        draft.authorizedAccounts.map((acc) => (acc.id === id ? updatedAccount : acc))
       ),
     };
     setDraft(updated);
-    onSaveSettings(updated);
-    flashSaved();
+    setAccError('');
+    setSyncingAccountEmail(cleanEmail);
+    try {
+      await onSyncAccountRole(updated, updatedAccount);
+      flashSaved();
+    } finally {
+      setSyncingAccountEmail('');
+    }
   };
 
-  const handleRemoveAccount = (id: string) => {
+  const handleRemoveAccount = async (id: string) => {
+    const target = draft.authorizedAccounts.find((acc) => acc.id === id);
+    if (!target) return;
+    const cleanEmail = target.email.trim().toLowerCase();
+    if (cleanEmail === normalizedCurrentAdminEmail) {
+      setAccError('ไม่สามารถลบบัญชีผู้ดูแลระบบที่คุณกำลังใช้งานอยู่ได้');
+      return;
+    }
+
     const updated: SystemSettings = {
       ...draft,
       authorizedAccounts: draft.authorizedAccounts.filter((acc) => acc.id !== id),
     };
     setDraft(updated);
-    onSaveSettings(updated);
+    setAccError('');
+    setSyncingAccountEmail(cleanEmail);
+    try {
+      await onRemoveAccountRole(updated, cleanEmail);
+      flashSaved();
+    } finally {
+      setSyncingAccountEmail('');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -328,62 +522,199 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Section 2: Website Logo Upload */}
+      {/* Section 2: Website Logo & Landing Hero Image */}
       <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
         <div className="px-6 py-4 bg-white border-b border-slate-100 flex items-center gap-2.5">
           <ImagePlus className="w-4 h-4 text-[#1D63B8] shrink-0" />
           <h2 className="font-display text-base font-semibold text-[#0F294A]">
-            2. อัปโหลดโลโก้เว็บไซต์และหัวเอกสารราชการ
+            2. โลโก้เว็บไซต์และรูปภาพหน้าแรก (Landing Page)
           </h2>
         </div>
 
-        <div className="p-6 flex flex-col sm:flex-row sm:items-center gap-6">
-          <div className="flex items-center gap-4 shrink-0">
-            <div className="p-2 rounded-xl border border-slate-200 bg-slate-50">
-              <SchoolCrest className="w-16 h-16" logoUrl={draft.logoDataUrl} />
+        <div className="p-6 space-y-6">
+          {/* 2A. School Logo */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-6">
+            <div className="flex items-center gap-4 shrink-0">
+              <div className="p-2 rounded-xl border border-slate-200 bg-slate-50">
+                <SchoolCrest className="w-16 h-16" logoUrl={draft.logoDataUrl} />
+              </div>
+              <div className="text-xs text-slate-600 space-y-1">
+                <div className="font-semibold text-[#0F294A]">โลโก้เว็บไซต์และหัวเอกสาร</div>
+                <div>แสดงบนแถบเมนู หน้าแรก และเอกสาร PDF</div>
+              </div>
             </div>
-            <div className="text-xs text-slate-600 space-y-1">
-              <div className="font-semibold text-[#0F294A]">ตัวอย่างโลโก้ปัจจุบัน</div>
-              <div>แสดงผลบนแถบเมนู หน้าเข้าสู่ระบบ และหัวเอกสาร PDF</div>
+
+            <div className="flex-1 space-y-2.5">
+              <input
+                ref={fileInputRef}
+                id="logo-upload-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                onChange={handleLogoFileChange}
+                className="hidden"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  <span>เลือกไฟล์โลโก้ใหม่</span>
+                </button>
+                {draft.logoDataUrl && (
+                  <button
+                    type="button"
+                    onClick={handleResetLogo}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg cursor-pointer"
+                  >
+                    กลับไปใช้ตราสัญลักษณ์เริ่มต้น
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">
+                รองรับไฟล์ PNG, JPG, WebP หรือ SVG (แนะนำอัตราส่วน 1:1 ขนาดไม่เกิน 1.5 MB)
+              </p>
+              {logoError && (
+                <p role="alert" className="text-xs text-red-600 font-medium">
+                  {logoError}
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex-1 space-y-2.5">
-            <input
-              ref={fileInputRef}
-              id="logo-upload-input"
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/svg+xml"
-              onChange={handleLogoFileChange}
-              className="hidden"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ImagePlus className="w-4 h-4" />
-                <span>เลือกไฟล์โลโก้ใหม่</span>
-              </button>
-              {draft.logoDataUrl && (
+          {/* 2B. Landing Page Hero Image (Upload + URL) */}
+          <div className="pt-6 border-t border-slate-100 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-semibold text-[#0F294A] flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-[#1D63B8]" />
+                  <span>รูปภาพหลักที่แสดงบนหน้าแรก (Landing Page)</span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  อัปโหลดไฟล์ภาพจากเครื่อง (บีบอัดขนาดอัตโนมัติ) หรือวางลิงก์ URL รูปภาพ (https://)
+                </p>
+              </div>
+              {draft.landingHeroImageUrl && (
                 <button
                   type="button"
-                  onClick={handleResetLogo}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg cursor-pointer"
+                  onClick={handleResetHeroImage}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  กลับไปใช้ตราสัญลักษณ์เริ่มต้น
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>ใช้รูปภาพเริ่มต้น</span>
                 </button>
               )}
             </div>
-            <p className="text-xs text-slate-500">
-              รองรับไฟล์ PNG, JPG, WebP หรือ SVG (แนะนำอัตราส่วน 1:1 ขนาดไม่เกิน 1.5 MB)
-            </p>
-            {logoError && (
-              <p role="alert" className="text-xs text-red-600 font-medium">
-                {logoError}
-              </p>
-            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Live 16:9 Hero Preview */}
+              <div className="lg:col-span-5">
+                <div className="relative aspect-[16/10] w-full rounded-xl overflow-hidden border border-slate-200 bg-[#131540]">
+                  {!heroPreviewFailed ? (
+                    <img
+                      src={
+                        draft.landingHeroImageUrl && isSafeImageUrl(draft.landingHeroImageUrl)
+                          ? draft.landingHeroImageUrl
+                          : defaultHeroStudioImage
+                      }
+                      alt="ตัวอย่างรูปภาพหน้าแรก"
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroPreviewFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-white/70 text-xs gap-1.5 p-4 text-center">
+                      <AlertTriangle className="w-5 h-5 text-amber-300" />
+                      <span>ไม่สามารถโหลดรูปภาพจากลิงก์นี้ได้</span>
+                    </div>
+                  )}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-t from-[#131540]/85 via-transparent to-transparent"
+                  />
+                  <div className="absolute bottom-2.5 left-3 right-3 text-[11px] text-white/90 font-medium truncate">
+                    {draft.landingHeroImageUrl
+                      ? draft.landingHeroImageUrl.startsWith('data:')
+                        ? 'รูปภาพที่อัปโหลดจากเครื่อง'
+                        : 'รูปภาพจากลิงก์ URL ที่กำหนดเอง'
+                      : 'รูปภาพห้องสตูดิโอเริ่มต้นของระบบ'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Upload & URL Controls */}
+              <div className="lg:col-span-7 space-y-4">
+                <div className="space-y-2">
+                  <input
+                    ref={heroFileInputRef}
+                    id="landing-hero-upload-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleHeroFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isProcessingHero}
+                    onClick={() => heroFileInputRef.current?.click()}
+                    className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    {isProcessingHero ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ImagePlus className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isProcessingHero
+                        ? 'กำลังปรับขนาดและบันทึกภาพ...'
+                        : 'อัปโหลดรูปภาพหน้าแรกจากเครื่อง'}
+                    </span>
+                  </button>
+                  <p className="text-[11px] text-slate-500">
+                    รองรับไฟล์ PNG, JPG, WebP (แนะนำภาพแนวนอน 16:9 ระบบย่อและบีบอัดให้อัตโนมัติ)
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="landing-hero-url-input"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    หรือวางลิงก์ URL รูปภาพภายนอก (https://)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1">
+                      <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="landing-hero-url-input"
+                        type="url"
+                        value={heroUrlInput}
+                        onChange={(e) => {
+                          setHeroUrlInput(e.target.value);
+                          if (heroImageError) setHeroImageError('');
+                        }}
+                        placeholder="https://example.com/studio-banner.jpg"
+                        className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleApplyHeroUrl}
+                      className="px-4 py-2 text-xs font-semibold bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg whitespace-nowrap cursor-pointer"
+                    >
+                      ใช้รูปภาพจากลิงก์
+                    </button>
+                  </div>
+                </div>
+
+                {heroImageError && (
+                  <p role="alert" className="text-xs text-red-600 font-medium">
+                    {heroImageError}
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -393,11 +724,16 @@ export function SettingsView({
         <div className="px-6 py-4 bg-[#F0F5FC] border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Users className="w-4 h-4 text-[#1D63B8] shrink-0" />
-            <h2 className="font-display text-base font-semibold text-[#0F294A]">
-              3. จัดการรายชื่อเจ้าหน้าที่ บุคคลสิทธิ์อื่นๆ และอีเมลล็อกอิน
-            </h2>
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F294A]">
+                3. จัดการสิทธิ์การใช้งานตามอีเมล (1 บัญชี = 1 สิทธิ์)
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                เมื่อเพิ่ม แก้ไข หรือลบสิทธิ์ ระบบจะอัปเดตสิทธิ์จริงไปยังฐานข้อมูลผู้ใช้งานทันที
+              </p>
+            </div>
           </div>
-          <span className="text-xs font-semibold text-slate-600 tabular-nums">
+          <span className="text-xs font-semibold text-slate-600 tabular-nums shrink-0">
             ทั้งหมด {draft.authorizedAccounts.length} บัญชี
           </span>
         </div>
@@ -512,51 +848,95 @@ export function SettingsView({
                 {draft.authorizedAccounts.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-6 px-4 text-center text-slate-500">
-                      ยังไม่มีข้อมูลตำแหน่งเพิ่มเติมในตาราง (สิทธิ์ผู้ใช้ถูกควบคุมจาก Collection users ใน Firestore)
+                      ยังไม่มีรายการกำหนดสิทธิ์ตามอีเมล (บัญชีที่ไม่ได้กำหนดไว้จะมีสิทธิ์เป็นผู้ใช้งานทั่วไปโดยอัตโนมัติ)
                     </td>
                   </tr>
                 ) : (
-                  draft.authorizedAccounts.map((acc) => (
-                    <tr key={acc.id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-3">
-                        <div className="font-semibold text-slate-900">{acc.name}</div>
-                        <div className="text-slate-500">
-                          {acc.title}
-                          {acc.role === 'head' && acc.headUnit
-                            ? ` · ${getHeadUnitLabel(acc.headUnit)}`
-                            : ''}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 font-medium text-[#0F294A] whitespace-nowrap">
-                        {acc.email}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <select
-                          aria-label={`เปลี่ยนสิทธิ์ของ ${acc.name}`}
-                          value={acc.role}
-                          onChange={(e) =>
-                            handleUpdateAccountRole(acc.id, e.target.value as UserRole)
-                          }
-                          className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
-                        >
-                          <option value="user">ผู้ใช้งานทั่วไป (User)</option>
-                          <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
-                          <option value="head">หัวหน้างานฯ (Head)</option>
-                          <option value="admin">ผู้ดูแลระบบ (Admin)</option>
-                        </select>
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveAccount(acc.id)}
-                          aria-label={`ลบบัญชี ${acc.name}`}
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  draft.authorizedAccounts.map((acc) => {
+                    const cleanEmail = acc.email.trim().toLowerCase();
+                    const isSelfAdmin = cleanEmail === normalizedCurrentAdminEmail;
+                    const isRowSyncing = syncingAccountEmail === cleanEmail;
+                    return (
+                      <tr key={acc.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-slate-900">
+                            {acc.name}
+                            {isSelfAdmin && (
+                              <span className="ml-1.5 text-[11px] font-medium text-[#1D63B8]">
+                                (บัญชีของคุณ)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-slate-500">
+                            {acc.title}
+                            {acc.role === 'head' && acc.headUnit
+                              ? ` · ${getHeadUnitLabel(acc.headUnit)}`
+                              : ''}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-[#0F294A] whitespace-nowrap">
+                          {cleanEmail}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              aria-label={`เปลี่ยนสิทธิ์ของ ${acc.name}`}
+                              value={acc.role}
+                              disabled={isSelfAdmin || isRowSyncing}
+                              onChange={(e) =>
+                                handleUpdateAccountRole(acc.id, e.target.value as UserRole)
+                              }
+                              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white disabled:opacity-60"
+                            >
+                              <option value="user">ผู้ใช้งานทั่วไป (User)</option>
+                              <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
+                              <option value="head">หัวหน้างานฯ (Head)</option>
+                              <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                            </select>
+
+                            {acc.role === 'head' && (
+                              <select
+                                aria-label={`เลือกสายอนุมัติของ ${acc.name}`}
+                                value={acc.headUnit || 'media_head'}
+                                disabled={isRowSyncing}
+                                onChange={(e) =>
+                                  handleUpdateAccountRole(
+                                    acc.id,
+                                    'head',
+                                    e.target.value as HeadUnit
+                                  )
+                                }
+                                className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white disabled:opacity-60"
+                              >
+                                <option value="media_head">หัวหน้างานศูนย์พัฒนาสื่อฯ</option>
+                                <option value="av_head">หัวหน้างานโสตทัศนศึกษา</option>
+                              </select>
+                            )}
+
+                            {isRowSyncing && (
+                              <Loader2 className="w-3.5 h-3.5 text-[#1D63B8] animate-spin" />
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAccount(acc.id)}
+                            disabled={isSelfAdmin || isRowSyncing}
+                            aria-label={`ลบบัญชี ${acc.name}`}
+                            title={
+                              isSelfAdmin
+                                ? 'ไม่สามารถลบบัญชีผู้ดูแลระบบที่กำลังใช้งานอยู่ได้'
+                                : 'ลบสิทธิ์บัญชีนี้'
+                            }
+                            className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

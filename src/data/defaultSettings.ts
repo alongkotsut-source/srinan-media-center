@@ -8,6 +8,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   schoolName: 'โรงเรียนสตรีศรีน่าน',
   centerName: 'ศูนย์พัฒนาสื่อ นวัตกรรม เทคโนโลยีทางการศึกษาและแหล่งเรียนรู้',
   logoDataUrl: '',
+  landingHeroImageUrl: '',
   activeAcademicYear: '2569',
   academicYears: ['2569'],
   workingHoursStart: '08:00',

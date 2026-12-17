@@ -153,10 +153,21 @@ export interface StudioRequest extends BaseRequest {
 
 export type ServiceRequest = EquipmentRequest | StudioRequest;
 
+export interface PublicBrandingSettings {
+  schoolName: string;
+  centerName: string;
+  logoDataUrl?: string;
+  landingHeroImageUrl?: string;
+  activeAcademicYear: string;
+  workingHoursStart: string;
+  workingHoursEnd: string;
+}
+
 export interface SystemSettings {
   schoolName: string;
   centerName: string;
   logoDataUrl?: string;
+  landingHeroImageUrl?: string;
   activeAcademicYear: string;
   academicYears: string[];
   workingHoursStart: string; // HH:mm e.g. '08:00'

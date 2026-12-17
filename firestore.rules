@@ -42,10 +42,27 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Public Branding (non-sensitive school name, logo, landing hero image & working hours for pre-login page)
+    match /settings/public {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // System Settings (readable by signed-in @srinan.ac.th users; writable only by Admin)
     match /settings/system {
       allow read: if isAuthorizedSchoolUser();
       allow write: if isAdmin();
+    }
+
+    // Admin-configured Email Role Assignments (1 email = 1 role; readable by Admin or owner email)
+    match /roleAssignments/{emailKey} {
+      allow read: if isAuthorizedSchoolUser() && (userEmail() == emailKey || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    function assignedRoleMatchesForNewUser() {
+      return exists(/databases/$(database)/documents/roleAssignments/$(userEmail()))
+        && request.resource.data.role == get(/databases/$(database)/documents/roleAssignments/$(userEmail())).data.role;
     }
 
     // User Profiles (strictly @srinan.ac.th users; users can read/update own profile metadata without changing role)
@@ -53,12 +70,12 @@ service cloud.firestore {
       allow read: if isAuthorizedSchoolUser() && (request.auth.uid == uid || isStaffOrHigher());
       allow create: if isAuthorizedSchoolUser()
         && request.auth.uid == uid
-        && request.resource.data.role == 'user';
+        && (request.resource.data.role == 'user' || assignedRoleMatchesForNewUser());
       allow update: if isAdmin()
         || (
           isAuthorizedSchoolUser()
           && request.auth.uid == uid
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'headUnit'])
         );
       allow delete: if isAdmin();
     }

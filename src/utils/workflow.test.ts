@@ -8,6 +8,7 @@ import {
   canDeleteRequest,
   canEditRequest,
   computeDashboardMetrics,
+  deduplicateAuthorizedAccounts,
   findMultiSlotStudioConflicts,
   findStudioConflict,
   formatThaiDate,
@@ -24,12 +25,14 @@ import {
   isEquipmentOverdue,
   isOutsideWorkingHours,
   isRequestCompletedOrPast,
+  isSafeImageUrl,
   isWeekendOrHoliday,
   normalizeFirestoreRole,
   paginateItems,
   parseThaiDateToIso,
   resolveAccountByEmail,
   resolveEffectiveRole,
+  resolveFinalUserAccess,
   stripUndefined,
   validateAcademicYear,
   validateEquipmentSelection,
@@ -610,6 +613,115 @@ test('normalizeFirestoreRole trims, lowercases, and validates Firestore role val
   assert.equal(normalizeFirestoreRole(undefined), null);
   assert.equal(normalizeFirestoreRole(123), null);
 });
+
+test('isSafeImageUrl allows https URLs and compact raster data URLs while blocking unsafe schemes', () => {
+  assert.equal(isSafeImageUrl('https://cdn.srinan.ac.th/banner.jpg'), true);
+  assert.equal(isSafeImageUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='), true);
+  assert.equal(isSafeImageUrl('data:image/png;base64,iVBORw0KGgo='), true);
+  assert.equal(isSafeImageUrl('data:image/webp;base64,UklGRh4AAABXRUJQ'), true);
+
+  assert.equal(isSafeImageUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeImageUrl('http://insecure.example.com/a.jpg'), false);
+  assert.equal(isSafeImageUrl('data:image/svg+xml;base64,PHN2Zz48c2NyaXB0Lz48L3N2Zz4='), false);
+  assert.equal(isSafeImageUrl(''), false);
+  assert.equal(isSafeImageUrl(null), false);
+});
+
+test('deduplicateAuthorizedAccounts enforces strictly 1 email = 1 role', () => {
+  const deduped = deduplicateAuthorizedAccounts([
+    {
+      id: '1',
+      email: 'Staff.A@SRINAN.AC.TH ',
+      name: 'เจ้าหน้าที่ ก',
+      title: 'เจ้าหน้าที่',
+      role: 'staff',
+      headUnit: 'av_head',
+      department: 'ศูนย์สื่อฯ',
+    },
+    {
+      id: '2',
+      email: 'staff.a@srinan.ac.th',
+      name: 'ซ้ำอีเมลเดิม',
+      title: 'หัวหน้า',
+      role: 'head',
+      headUnit: 'media_head',
+      department: 'ศูนย์สื่อฯ',
+    },
+    {
+      id: '3',
+      email: 'head.av@srinan.ac.th',
+      name: 'หัวหน้างานโสตฯ',
+      title: 'หัวหน้างาน',
+      role: 'head',
+      headUnit: 'av_head',
+      department: 'งานโสตฯ',
+    },
+  ]);
+
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped[0].email, 'staff.a@srinan.ac.th');
+  assert.equal(deduped[0].role, 'staff');
+  assert.equal(deduped[0].headUnit, undefined);
+  assert.equal(deduped[1].role, 'head');
+  assert.equal(deduped[1].headUnit, 'av_head');
+});
+
+test('resolveFinalUserAccess applies Settings email roles immediately while preserving console-assigned Admin roles', () => {
+  const settingsAccounts: AuthorizedAccount[] = [
+    {
+      id: 'acc-1',
+      email: 'staff.assigned@srinan.ac.th',
+      name: 'เจ้าหน้าที่',
+      title: 'เจ้าหน้าที่สื่อฯ',
+      role: 'staff',
+      department: 'ศูนย์สื่อฯ',
+    },
+    {
+      id: 'acc-2',
+      email: 'head.av@srinan.ac.th',
+      name: 'หัวหน้าโสตฯ',
+      title: 'หัวหน้างานโสตฯ',
+      role: 'head',
+      headUnit: 'av_head',
+      department: 'งานโสตฯ',
+    },
+  ];
+
+  // Settings-assigned role works even when userDoc still has 'user'
+  const staffRes = resolveFinalUserAccess({
+    email: 'STAFF.ASSIGNED@SRINAN.AC.TH',
+    userDocRole: 'user',
+    authorizedAccounts: settingsAccounts,
+  });
+  assert.equal(staffRes.role, 'staff');
+  assert.equal(staffRes.headUnit, undefined);
+
+  // Settings-assigned head locks single headUnit
+  const headRes = resolveFinalUserAccess({
+    email: 'head.av@srinan.ac.th',
+    userDocRole: 'user',
+    authorizedAccounts: settingsAccounts,
+  });
+  assert.equal(headRes.role, 'head');
+  assert.equal(headRes.headUnit, 'av_head');
+
+  // Admin set directly in Firestore Console (not listed in Settings) stays admin!
+  const consoleAdminRes = resolveFinalUserAccess({
+    email: 'console.admin@srinan.ac.th',
+    userDocRole: 'admin',
+    authorizedAccounts: settingsAccounts,
+  });
+  assert.equal(consoleAdminRes.role, 'admin');
+
+  // Unlisted regular @srinan.ac.th user gets 'user'
+  const regularRes = resolveFinalUserAccess({
+    email: 'student@srinan.ac.th',
+    userDocRole: 'user',
+    authorizedAccounts: settingsAccounts,
+  });
+  assert.equal(regularRes.role, 'user');
+});
+
 
 
 

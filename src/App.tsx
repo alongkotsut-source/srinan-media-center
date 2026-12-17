@@ -32,12 +32,16 @@ import {
   FIRESTORE_PATHS,
   isAllowedEmail,
   isPermissionError,
+  removeRoleAssignmentFromFirestore,
   replaceRequestWithStockSync,
+  resolveFinalUserAccess,
   saveSystemSettingsToFirestore,
   subscribeEquipment,
+  subscribePublicBranding,
   subscribeRequests,
   subscribeSystemSettings,
   subscribeUserProfile,
+  syncRoleAssignmentToFirestore,
   UNAUTHORIZED_EMAIL_MESSAGE,
   updateEquipmentInFirestore,
   updateRequestInFirestore,
@@ -46,10 +50,12 @@ import {
 } from './services/firestoreService';
 import { DEFAULT_SYSTEM_SETTINGS } from './data/defaultSettings';
 import type {
+  AuthorizedAccount,
   EquipmentItem,
   EquipmentRequest,
   HeadUnit,
   NavTab,
+  PublicBrandingSettings,
   ReturnCondition,
   ServiceRequest,
   StudioRequest,
@@ -185,6 +191,11 @@ export default function App() {
   const [profileError, setProfileError] = useState('');
   const [profileRetryTick, setProfileRetryTick] = useState(0);
 
+  // Public pre-login branding (school logo & custom Landing Page hero image)
+  const [publicBranding, setPublicBranding] = useState<Partial<PublicBrandingSettings> | null>(
+    null
+  );
+
   // Firestore real-time collections state (zero localStorage / zero mock data)
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [inventory, setInventory] = useState<EquipmentItem[]>([]);
@@ -222,9 +233,15 @@ export default function App() {
     }, 240);
   }, []);
 
-  // 1. Validate Firestore connection on startup
+  // 1. Validate Firestore connection & subscribe to public landing branding on startup
   useEffect(() => {
     void testConnection();
+    const unsubPublic = subscribePublicBranding((branding) => {
+      setPublicBranding(branding);
+    });
+    return () => {
+      unsubPublic();
+    };
   }, []);
 
   // 2. Listen to Firebase Authentication state — STRICT domain check FIRST
@@ -439,10 +456,53 @@ export default function App() {
     };
   }, [authReady, firebaseUser?.uid]);
 
-  // 4. Authoritative role strictly from Firestore `users/{uid}` (normalized .trim().toLowerCase())
-  const actualRole: UserRole = userProfile?.role ?? 'user';
+  // 4. Single authoritative role per account (Settings email assignment + Firestore `users/{uid}`)
+  //    Only real Admins can temporarily preview other roles; all other accounts are strictly locked to 1 role.
+  const finalAccess = useMemo(
+    () =>
+      resolveFinalUserAccess({
+        email: firebaseUser?.email,
+        userDocRole: userProfile?.role,
+        userDocHeadUnit: userProfile?.headUnit,
+        authorizedAccounts: settings.authorizedAccounts,
+      }),
+    [firebaseUser?.email, userProfile?.role, userProfile?.headUnit, settings.authorizedAccounts]
+  );
+
+  const actualRole: UserRole = finalAccess.role;
   const role: UserRole = actualRole === 'admin' && viewAsRole ? viewAsRole : actualRole;
+  const effectiveHeadUnit: HeadUnit =
+    actualRole === 'admin' ? headUnit : finalAccess.headUnit || headUnit;
   const isAuthenticated = Boolean(firebaseUser && isAllowedEmail(firebaseUser.email));
+
+  // Clear preview role whenever account is not an actual Admin
+  useEffect(() => {
+    if (actualRole !== 'admin' && viewAsRole !== null) {
+      setViewAsRole(null);
+    }
+  }, [actualRole, viewAsRole]);
+
+  // Keep headUnit synced with assigned unit for Head accounts
+  useEffect(() => {
+    if (finalAccess.headUnit) {
+      setHeadUnit(finalAccess.headUnit);
+    }
+  }, [finalAccess.headUnit]);
+
+  // Merge public pre-login branding into landingSettings so custom Hero Image & Logo show before sign-in
+  const landingSettings: SystemSettings = useMemo(() => {
+    if (!publicBranding) return settings;
+    return {
+      ...settings,
+      schoolName: publicBranding.schoolName || settings.schoolName,
+      centerName: publicBranding.centerName || settings.centerName,
+      logoDataUrl: publicBranding.logoDataUrl ?? settings.logoDataUrl,
+      landingHeroImageUrl: publicBranding.landingHeroImageUrl ?? settings.landingHeroImageUrl,
+      activeAcademicYear: publicBranding.activeAcademicYear || settings.activeAcademicYear,
+      workingHoursStart: publicBranding.workingHoursStart || settings.workingHoursStart,
+      workingHoursEnd: publicBranding.workingHoursEnd || settings.workingHoursEnd,
+    };
+  }, [settings, publicBranding]);
 
   // Keep selectedAcademicYear valid when Firestore settings change
   useEffect(() => {
@@ -493,9 +553,9 @@ export default function App() {
       title: userProfile?.title || matchedMeta?.title || ROLE_LABELS[role],
       department: userProfile?.department || matchedMeta?.department || '',
       email,
-      headUnit: role === 'head' ? headUnit : undefined,
+      headUnit: role === 'head' ? effectiveHeadUnit : undefined,
     };
-  }, [firebaseUser, userProfile, settings.authorizedAccounts, role, headUnit]);
+  }, [firebaseUser, userProfile, settings.authorizedAccounts, role, effectiveHeadUnit]);
 
   // --- Firebase Authentication Handlers ---
   const handleGoogleSignIn = async () => {
@@ -896,6 +956,41 @@ export default function App() {
     }
   };
 
+  const handleSyncAccountRole = async (
+    nextSettings: SystemSettings,
+    account: AuthorizedAccount
+  ) => {
+    try {
+      await saveSystemSettingsToFirestore(nextSettings);
+      const syncResult = await syncRoleAssignmentToFirestore(account);
+      if (syncResult.updatedUserDocs > 0) {
+        showToast(
+          `อัปเดตสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} ลงในฐานข้อมูลผู้ใช้เรียบร้อยแล้ว (มีผลทันที)`
+        );
+      } else {
+        showToast(
+          `บันทึกสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} แล้ว และจะมีผลทันทีเมื่อบัญชีนี้เข้าสู่ระบบ`
+        );
+      }
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถซิงก์สิทธิ์อีเมลไปยัง Firestore ได้', error);
+    }
+  };
+
+  const handleRemoveAccountRole = async (nextSettings: SystemSettings, removedEmail: string) => {
+    try {
+      await saveSystemSettingsToFirestore(nextSettings);
+      const result = await removeRoleAssignmentFromFirestore(removedEmail);
+      if (result.downgradedUserDocs > 0) {
+        showToast(`ลบสิทธิ์พิเศษของ ${removedEmail} และปรับกลับเป็นผู้ใช้งานทั่วไปแล้ว`);
+      } else {
+        showToast(`ลบรายการสิทธิ์ของ ${removedEmail} ออกจากระบบแล้ว`);
+      }
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถลบสิทธิ์อีเมลออกจาก Firestore ได้', error);
+    }
+  };
+
   const handleClearAllOperationalData = async () => {
     if (isClearingData || actualRole !== 'admin') return;
     setIsClearingData(true);
@@ -964,7 +1059,7 @@ export default function App() {
     return (
       <>
         <LandingView
-          settings={settings}
+          settings={landingSettings}
           inventory={inventory}
           requests={requests}
           isSigningIn={isSigningIn}
@@ -1475,7 +1570,7 @@ export default function App() {
                 requests={scopedRequests}
                 inventory={inventory}
                 role={role}
-                headUnit={headUnit}
+                headUnit={effectiveHeadUnit}
                 currentUserEmail={currentUser.email}
                 isAuthenticated={isAuthenticated}
                 selectedAcademicYear={selectedAcademicYear}
@@ -1507,7 +1602,8 @@ export default function App() {
               <RequestsCenterView
                 requests={scopedRequests}
                 role={role}
-                headUnit={headUnit}
+                headUnit={effectiveHeadUnit}
+                canSwitchHeadUnit={actualRole === 'admin'}
                 currentUserEmail={currentUser.email}
                 selectedAcademicYear={selectedAcademicYear}
                 settings={settings}
@@ -1549,7 +1645,10 @@ export default function App() {
             {activeTab === 'settings' && (
               <SettingsView
                 settings={settings}
+                currentUserEmail={currentUser.email}
                 onSaveSettings={handleSaveSettings}
+                onSyncAccountRole={handleSyncAccountRole}
+                onRemoveAccountRole={handleRemoveAccountRole}
                 onClearAllOperationalData={handleClearAllOperationalData}
                 isClearingData={isClearingData}
               />
