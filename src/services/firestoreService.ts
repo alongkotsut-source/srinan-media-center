@@ -1,0 +1,361 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import type {
+  EquipmentItem,
+  EquipmentRequest,
+  HeadUnit,
+  ServiceRequest,
+  SystemSettings,
+  UserRole,
+} from '../types';
+import {
+  BOOTSTRAP_ADMIN_EMAIL,
+  isEmailAllowedForLogin,
+  resolveEffectiveRole,
+  stripUndefined,
+} from '../utils/workflow';
+
+export {
+  BOOTSTRAP_ADMIN_EMAIL,
+  isEmailAllowedForLogin,
+  resolveEffectiveRole,
+  stripUndefined,
+};
+
+export const FIRESTORE_PATHS = {
+  settingsDoc: 'settings/system',
+  equipment: 'equipment',
+  requests: 'requests',
+  users: 'users',
+} as const;
+
+const ACTIVE_LOAN_STATUSES = ['borrowed', 'return_pending_staff', 'return_pending_head'];
+
+export function isPermissionError(error: unknown): boolean {
+  if (!error) return false;
+  const code = (error as { code?: string }).code ?? '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'permission-denied' ||
+    msg.includes('Missing or insufficient permissions') ||
+    msg.includes('permission-denied')
+  );
+}
+
+export function subscribeSystemSettings(
+  onData: (settings: Partial<SystemSettings> | null) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const ref = doc(db, 'settings', 'system');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(snap.data() as Partial<SystemSettings>);
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.GET, FIRESTORE_PATHS.settingsDoc);
+      }
+    }
+  );
+}
+
+export function subscribeEquipment(
+  onData: (items: EquipmentItem[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, FIRESTORE_PATHS.equipment), limit(500));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs
+        .map((d) => ({ ...(d.data() as Omit<EquipmentItem, 'id'>), id: d.id }))
+        .sort((a, b) => a.code.localeCompare(b.code, 'th'));
+      onData(items);
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.LIST, FIRESTORE_PATHS.equipment);
+      }
+    }
+  );
+}
+
+export function subscribeRequests(
+  onData: (items: ServiceRequest[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, FIRESTORE_PATHS.requests), limit(500));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs
+        .map((d) => ({ ...(d.data() as Omit<ServiceRequest, 'id'>), id: d.id }) as ServiceRequest)
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onData(items);
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.LIST, FIRESTORE_PATHS.requests);
+      }
+    }
+  );
+}
+
+export async function syncUserProfileToFirestore(
+  uid: string,
+  profile: {
+    email: string;
+    name: string;
+    photoURL?: string | null;
+    role: UserRole;
+    headUnit?: HeadUnit;
+  }
+): Promise<void> {
+  const path = `${FIRESTORE_PATHS.users}/${uid}`;
+  try {
+    await setDoc(
+      doc(db, FIRESTORE_PATHS.users, uid),
+      stripUndefined({
+        uid,
+        email: profile.email.toLowerCase(),
+        name: profile.name,
+        photoURL: profile.photoURL || '',
+        role: profile.role,
+        headUnit: profile.headUnit,
+        updatedAt: new Date().toISOString(),
+      }),
+      { merge: true }
+    );
+  } catch (error) {
+    // Non-fatal if user profile doc write is restricted by custom rules; log structured context
+    console.warn('User profile sync skipped:', error instanceof Error ? error.message : String(error));
+    void path;
+  }
+}
+
+export async function saveSystemSettingsToFirestore(settings: SystemSettings): Promise<void> {
+  try {
+    await setDoc(doc(db, 'settings', 'system'), stripUndefined(settings));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, FIRESTORE_PATHS.settingsDoc);
+  }
+}
+
+export async function createRequestInFirestore(request: ServiceRequest): Promise<void> {
+  const path = `${FIRESTORE_PATHS.requests}/${request.id}`;
+  try {
+    await setDoc(doc(db, FIRESTORE_PATHS.requests, request.id), stripUndefined(request));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateRequestInFirestore(
+  requestId: string,
+  patch: Record<string, unknown>
+): Promise<void> {
+  const path = `${FIRESTORE_PATHS.requests}/${requestId}`;
+  try {
+    await updateDoc(doc(db, FIRESTORE_PATHS.requests, requestId), stripUndefined(patch));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Atomically updates a request and adjusts equipment availableQty in a single Firestore transaction.
+ * deltaMultiplier = -1 for deduction (approval/borrow), +1 for restoration (return acknowledged).
+ */
+export async function updateRequestWithStockTransaction(
+  request: ServiceRequest,
+  requestPatch: Record<string, unknown>,
+  deltaMultiplier: -1 | 1 | 0
+): Promise<void> {
+  const reqRef = doc(db, FIRESTORE_PATHS.requests, request.id);
+  const path = `${FIRESTORE_PATHS.requests}/${request.id}`;
+  try {
+    await runTransaction(db, async (tx) => {
+      const equipUpdates: Array<{ ref: ReturnType<typeof doc>; nextAvailable: number }> = [];
+
+      if (request.type === 'equipment' && deltaMultiplier !== 0) {
+        const qtyById = new Map<string, number>();
+        for (const line of request.items) {
+          qtyById.set(line.equipmentId, (qtyById.get(line.equipmentId) ?? 0) + line.quantity);
+        }
+
+        for (const [equipmentId, qty] of qtyById.entries()) {
+          const eqRef = doc(db, FIRESTORE_PATHS.equipment, equipmentId);
+          const eqSnap = await tx.get(eqRef);
+          if (eqSnap.exists()) {
+            const data = eqSnap.data() as EquipmentItem;
+            const rawNext = data.availableQty + deltaMultiplier * qty;
+            const clamped = Math.max(0, Math.min(data.totalQty, rawNext));
+            equipUpdates.push({ ref: eqRef, nextAvailable: clamped });
+          }
+        }
+      }
+
+      tx.update(reqRef, stripUndefined(requestPatch));
+      for (const upd of equipUpdates) {
+        tx.update(upd.ref, { availableQty: upd.nextAvailable });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function replaceRequestWithStockSync(
+  oldReq: ServiceRequest,
+  updatedReq: ServiceRequest
+): Promise<void> {
+  const reqRef = doc(db, FIRESTORE_PATHS.requests, updatedReq.id);
+  const path = `${FIRESTORE_PATHS.requests}/${updatedReq.id}`;
+  const oldHeldStock =
+    oldReq.type === 'equipment' && ACTIVE_LOAN_STATUSES.includes(oldReq.status);
+  const newHoldsStock =
+    updatedReq.type === 'equipment' && ACTIVE_LOAN_STATUSES.includes(updatedReq.status);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const deltaById = new Map<string, number>();
+      if (oldHeldStock && oldReq.type === 'equipment') {
+        for (const line of oldReq.items) {
+          deltaById.set(line.equipmentId, (deltaById.get(line.equipmentId) ?? 0) + line.quantity);
+        }
+      }
+      if (newHoldsStock && updatedReq.type === 'equipment') {
+        for (const line of updatedReq.items) {
+          deltaById.set(line.equipmentId, (deltaById.get(line.equipmentId) ?? 0) - line.quantity);
+        }
+      }
+
+      const equipUpdates: Array<{ ref: ReturnType<typeof doc>; nextAvailable: number }> = [];
+      for (const [equipmentId, delta] of deltaById.entries()) {
+        if (delta === 0) continue;
+        const eqRef = doc(db, FIRESTORE_PATHS.equipment, equipmentId);
+        const eqSnap = await tx.get(eqRef);
+        if (eqSnap.exists()) {
+          const data = eqSnap.data() as EquipmentItem;
+          const clamped = Math.max(0, Math.min(data.totalQty, data.availableQty + delta));
+          equipUpdates.push({ ref: eqRef, nextAvailable: clamped });
+        }
+      }
+
+      tx.set(reqRef, stripUndefined(updatedReq));
+      for (const upd of equipUpdates) {
+        tx.update(upd.ref, { availableQty: upd.nextAvailable });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteRequestWithStockRestore(target: ServiceRequest): Promise<void> {
+  const reqRef = doc(db, FIRESTORE_PATHS.requests, target.id);
+  const path = `${FIRESTORE_PATHS.requests}/${target.id}`;
+  const needsRestore =
+    target.type === 'equipment' && ACTIVE_LOAN_STATUSES.includes(target.status);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const equipUpdates: Array<{ ref: ReturnType<typeof doc>; nextAvailable: number }> = [];
+      if (needsRestore && target.type === 'equipment') {
+        const qtyById = new Map<string, number>();
+        for (const line of (target as EquipmentRequest).items) {
+          qtyById.set(line.equipmentId, (qtyById.get(line.equipmentId) ?? 0) + line.quantity);
+        }
+        for (const [equipmentId, qty] of qtyById.entries()) {
+          const eqRef = doc(db, FIRESTORE_PATHS.equipment, equipmentId);
+          const eqSnap = await tx.get(eqRef);
+          if (eqSnap.exists()) {
+            const data = eqSnap.data() as EquipmentItem;
+            const clamped = Math.max(0, Math.min(data.totalQty, data.availableQty + qty));
+            equipUpdates.push({ ref: eqRef, nextAvailable: clamped });
+          }
+        }
+      }
+
+      tx.delete(reqRef);
+      for (const upd of equipUpdates) {
+        tx.update(upd.ref, { availableQty: upd.nextAvailable });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function addEquipmentToFirestore(item: EquipmentItem): Promise<void> {
+  const path = `${FIRESTORE_PATHS.equipment}/${item.id}`;
+  try {
+    await setDoc(doc(db, FIRESTORE_PATHS.equipment, item.id), stripUndefined(item));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateEquipmentInFirestore(
+  id: string,
+  patch: Partial<EquipmentItem>
+): Promise<void> {
+  const path = `${FIRESTORE_PATHS.equipment}/${id}`;
+  try {
+    await updateDoc(doc(db, FIRESTORE_PATHS.equipment, id), stripUndefined(patch));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteEquipmentFromFirestore(id: string): Promise<void> {
+  const path = `${FIRESTORE_PATHS.equipment}/${id}`;
+  try {
+    await deleteDoc(doc(db, FIRESTORE_PATHS.equipment, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Explicit one-time Admin initialization helper to populate a fresh Firestore database
+ * with default settings and starter equipment catalog (never called automatically on mount).
+ */
+export async function initializeStarterCatalogInFirestore(
+  settings: SystemSettings,
+  equipment: EquipmentItem[]
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'settings', 'system'), stripUndefined(settings));
+    for (const item of equipment) {
+      batch.set(doc(db, FIRESTORE_PATHS.equipment, item.id), stripUndefined(item));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'batch:settings+equipment');
+  }
+}

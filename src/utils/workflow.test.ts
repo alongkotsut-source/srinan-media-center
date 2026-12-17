@@ -1,0 +1,600 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyStockDeduction,
+  applyStockRestore,
+  buildImportantAlerts,
+  calculateDurationDays,
+  canDeleteRequest,
+  canEditRequest,
+  computeDashboardMetrics,
+  findMultiSlotStudioConflicts,
+  findStudioConflict,
+  formatThaiDate,
+  formatThaiDateTime,
+  formatTimeRange,
+  generateDocNumber,
+  getAllowedTabsForRole,
+  getCurrentEquipmentBorrowers,
+  getEquipmentBorrowHistory,
+  getEquipmentLoansByDate,
+  getThaiPublicHoliday,
+  hasPreliminaryApproval,
+  isEmailAllowedForLogin,
+  isEquipmentOverdue,
+  isOutsideWorkingHours,
+  isRequestCompletedOrPast,
+  isWeekendOrHoliday,
+  paginateItems,
+  parseThaiDateToIso,
+  resolveAccountByEmail,
+  resolveEffectiveRole,
+  stripUndefined,
+  validateAcademicYear,
+  validateEquipmentSelection,
+  validateSchoolEmail,
+} from './workflow';
+import type {
+  AuthorizedAccount,
+  EquipmentItem,
+  EquipmentRequest,
+  ServiceRequest,
+  StudioRequest,
+} from '../types';
+
+const sampleInventory: EquipmentItem[] = [
+  {
+    id: 'eq-1',
+    code: 'AV-001',
+    name: 'กล้องวิดีโอ Sony FX30',
+    category: 'กล้องและเลนส์',
+    totalQty: 4,
+    availableQty: 2,
+    unit: 'ชุด',
+    status: 'active',
+  },
+  {
+    id: 'eq-2',
+    code: 'AV-002',
+    name: 'ไมโครโฟนไร้สาย Rode Wireless Pro',
+    category: 'ระบบเสียง',
+    totalQty: 6,
+    availableQty: 5,
+    unit: 'ชุด',
+    status: 'active',
+  },
+  {
+    id: 'eq-3',
+    code: 'AV-003',
+    name: 'ไฟสตูดิโอ Aputure 60d',
+    category: 'ระบบแสง',
+    totalQty: 3,
+    availableQty: 0,
+    unit: 'ดวง',
+    status: 'maintenance',
+  },
+];
+
+test('validateSchoolEmail enforces @srinan.ac.th domain', () => {
+  assert.equal(validateSchoolEmail('teacher@srinan.ac.th'), true);
+  assert.equal(validateSchoolEmail('  STUDENT01@SRINAN.AC.TH '), true);
+  assert.equal(validateSchoolEmail('someone@gmail.com'), false);
+  assert.equal(validateSchoolEmail('invalid-email'), false);
+});
+
+test('Thailand DD/MM/YYYY BE date and 24-hour time formatting & parsing', () => {
+  assert.equal(formatThaiDate('2026-12-17'), '17/12/2569');
+  assert.equal(formatThaiDateTime('2026-12-17T15:45'), '17/12/2569 15:45 น.');
+  assert.equal(formatThaiDateTime('2026-01-05T08:05'), '05/01/2569 08:05 น.');
+  assert.equal(formatTimeRange('2026-12-17T13:30', '2026-12-17T16:00'), '13:30 – 16:00 น.');
+  assert.equal(parseThaiDateToIso('17/12/2569'), '2026-12-17');
+  assert.equal(parseThaiDateToIso('05/01/2569'), '2026-01-05');
+  assert.equal(parseThaiDateToIso('31/02/2569'), null);
+  assert.equal(parseThaiDateToIso('bad'), null);
+});
+
+test('Thai public holidays and weekend detection match Thailand calendar', () => {
+  assert.equal(getThaiPublicHoliday('2026-12-10'), 'วันรัฐธรรมนูญ');
+  assert.equal(getThaiPublicHoliday('2026-12-05'), 'วันพ่อแห่งชาติ');
+  assert.equal(getThaiPublicHoliday('2026-12-17'), null);
+
+  const sat = isWeekendOrHoliday('2026-12-19');
+  assert.equal(sat.isWeekend, true);
+  assert.equal(sat.isSaturday, true);
+
+  const weekday = isWeekendOrHoliday('2026-12-17');
+  assert.equal(weekday.isWeekend, false);
+  assert.equal(weekday.holidayName, null);
+});
+
+test('isOutsideWorkingHours detects after-hours, weekends, and holidays', () => {
+  // Normal Thursday 09:00 - 15:00 within 08:00 - 16:30
+  assert.equal(
+    isOutsideWorkingHours('2026-12-17T09:00', '2026-12-17T15:00', '08:00', '16:30').isOutside,
+    false
+  );
+  // After 16:30
+  assert.equal(
+    isOutsideWorkingHours('2026-12-17T15:00', '2026-12-17T18:00', '08:00', '16:30').isOutside,
+    true
+  );
+  // Saturday within 09:00 - 11:00
+  assert.equal(
+    isOutsideWorkingHours('2026-12-19T09:00', '2026-12-19T11:00', '08:00', '16:30').isOutside,
+    true
+  );
+  // Constitution Day (Thursday 10 Dec 2026)
+  assert.equal(
+    isOutsideWorkingHours('2026-12-10T09:00', '2026-12-10T11:00', '08:00', '16:30').isOutside,
+    true
+  );
+});
+
+test('validateAcademicYear accepts valid 4-digit Thai Buddhist academic years', () => {
+  assert.equal(validateAcademicYear('2569'), true);
+  assert.equal(validateAcademicYear('2570'), true);
+  assert.equal(validateAcademicYear('69'), false);
+  assert.equal(validateAcademicYear('2026'), false);
+});
+
+test('paginateItems slices accurately and clamps out-of-bounds pages', () => {
+  const list = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  const p1 = paginateItems(list, 1, 5);
+  assert.deepEqual(p1.items, [1, 2, 3, 4, 5]);
+  assert.equal(p1.totalPages, 3);
+  assert.equal(p1.startIndex, 1);
+  assert.equal(p1.endIndex, 5);
+
+  const p3 = paginateItems(list, 99, 5);
+  assert.equal(p3.currentPage, 3);
+  assert.deepEqual(p3.items, [11]);
+  assert.equal(p3.startIndex, 11);
+  assert.equal(p3.endIndex, 11);
+
+  const empty = paginateItems([], 1, 10);
+  assert.equal(empty.totalPages, 1);
+  assert.equal(empty.startIndex, 0);
+  assert.equal(empty.endIndex, 0);
+});
+
+test('calculateDurationDays computes valid day durations and rejects invalid ranges', () => {
+  assert.equal(calculateDurationDays('2026-12-17T08:30', '2026-12-17T16:30'), 1);
+  assert.equal(calculateDurationDays('2026-12-17T08:30', '2026-12-19T08:30'), 2);
+  assert.equal(calculateDurationDays('2026-12-17T08:30', '2026-12-19T12:00'), 3);
+  assert.equal(calculateDurationDays('2026-12-19T12:00', '2026-12-17T08:30'), 0);
+  assert.equal(calculateDurationDays('', '2026-12-17T12:00'), 0);
+});
+
+test('findStudioConflict and findMultiSlotStudioConflicts detect overlaps across multi-slot bookings', () => {
+  const bookings: StudioRequest[] = [
+    {
+      id: 'st-1',
+      docNumber: 'ศน.ศส.02-69/001',
+      academicYear: '2569',
+      type: 'studio',
+      status: 'approved',
+      createdAt: '2026-12-15T09:00',
+      createdByEmail: 'a@srinan.ac.th',
+      requester: { type: 'teacher', fullName: 'ครูสมศรี', phone: '0811111111' },
+      activityName: 'บันทึกเทปการสอนคณิตศาสตร์',
+      attendeeCount: 5,
+      startDateTime: '2026-12-18T09:00',
+      endDateTime: '2026-12-18T11:00',
+      timeSlots: [
+        { startDateTime: '2026-12-18T09:00', endDateTime: '2026-12-18T11:00' },
+        { startDateTime: '2026-12-21T13:00', endDateTime: '2026-12-21T15:00' },
+      ],
+      coordinatorName: 'ครูสมศรี',
+      coordinatorPhone: '0811111111',
+    },
+    {
+      id: 'st-2',
+      docNumber: 'ศน.ศส.02-69/002',
+      academicYear: '2569',
+      type: 'studio',
+      status: 'pending_staff',
+      createdAt: '2026-12-15T10:00',
+      createdByEmail: 'b@srinan.ac.th',
+      requester: { type: 'student', fullName: 'ด.ญ.มานี', phone: '0822222222' },
+      activityName: 'ซ้อมจัดรายการ',
+      attendeeCount: 4,
+      startDateTime: '2026-12-18T13:00',
+      endDateTime: '2026-12-18T15:00',
+      coordinatorName: 'ด.ญ.มานี',
+      coordinatorPhone: '0822222222',
+    },
+  ];
+
+  assert.equal(findStudioConflict(bookings, '2026-12-18T10:30', '2026-12-18T12:00')?.id, 'st-1');
+  assert.equal(findStudioConflict(bookings, '2026-12-21T14:00', '2026-12-21T16:00')?.id, 'st-1');
+  assert.equal(findStudioConflict(bookings, '2026-12-18T11:00', '2026-12-18T13:00'), null);
+  assert.equal(findStudioConflict(bookings, '2026-12-18T13:30', '2026-12-18T14:30'), null);
+
+  // Internal overlap in same form
+  const internalOverlap = findMultiSlotStudioConflicts(bookings, [
+    { startDateTime: '2026-12-22T09:00', endDateTime: '2026-12-22T11:00' },
+    { startDateTime: '2026-12-22T10:30', endDateTime: '2026-12-22T12:00' },
+  ]);
+  assert.equal(internalOverlap?.slotIndex, 1);
+
+  // Clean multi-slot booking
+  const cleanMulti = findMultiSlotStudioConflicts(bookings, [
+    { startDateTime: '2026-12-22T09:00', endDateTime: '2026-12-22T11:00' },
+    { startDateTime: '2026-12-23T09:00', endDateTime: '2026-12-23T11:00' },
+  ]);
+  assert.equal(cleanMulti, null);
+});
+
+test('validateEquipmentSelection checks duplicate line sums, stock limits, and maintenance items', () => {
+  assert.equal(
+    validateEquipmentSelection([{ equipmentId: 'eq-1', quantity: 2 }], sampleInventory).valid,
+    true
+  );
+
+  const dupExceed = validateEquipmentSelection(
+    [
+      { equipmentId: 'eq-1', quantity: 1 },
+      { equipmentId: 'eq-1', quantity: 2 },
+    ],
+    sampleInventory
+  );
+  assert.equal(dupExceed.valid, false);
+
+  const maint = validateEquipmentSelection([{ equipmentId: 'eq-3', quantity: 1 }], sampleInventory);
+  assert.equal(maint.valid, false);
+});
+
+test('applyStockDeduction and applyStockRestore keep availableQty within [0, totalQty]', () => {
+  const lines = [
+    {
+      equipmentId: 'eq-1',
+      equipmentCode: 'AV-001',
+      equipmentName: 'กล้องวิดีโอ Sony FX30',
+      unit: 'ชุด',
+      quantity: 2,
+      note: '',
+    },
+  ];
+
+  const deducted = applyStockDeduction(sampleInventory, lines);
+  assert.equal(deducted.find((e) => e.id === 'eq-1')?.availableQty, 0);
+
+  const restored = applyStockRestore(deducted, lines);
+  assert.equal(restored.find((e) => e.id === 'eq-1')?.availableQty, 2);
+
+  const overRestored = applyStockRestore(restored, [{ ...lines[0], quantity: 10 }]);
+  assert.equal(overRestored.find((e) => e.id === 'eq-1')?.availableQty, 4);
+});
+
+test('generateDocNumber uses academicYear prefix and increments sequentially', () => {
+  const refDate = new Date('2026-12-17T10:00:00');
+  const existing: ServiceRequest[] = [
+    {
+      id: '1',
+      docNumber: 'ศน.ศส.01-69/002',
+      academicYear: '2569',
+      type: 'equipment',
+      status: 'pending_staff',
+      createdAt: '2026-12-16T08:00',
+      createdByEmail: 'a@srinan.ac.th',
+      requester: { type: 'teacher', fullName: 'ครูเอ', phone: '081' },
+      purpose: 'สอน',
+      location: 'ห้อง 1',
+      borrowDateTime: '2026-12-17T08:00',
+      returnDateTime: '2026-12-18T16:00',
+      durationDays: 2,
+      items: [],
+      acceptedTerms: true,
+    },
+  ];
+
+  assert.equal(generateDocNumber('equipment', existing, '2569', refDate), 'ศน.ศส.01-69/003');
+  assert.equal(generateDocNumber('equipment', existing, '2570', refDate), 'ศน.ศส.01-70/001');
+  assert.equal(generateDocNumber('studio', existing, '2569', refDate), 'ศน.ศส.02-69/001');
+});
+
+test('isEquipmentOverdue, buildImportantAlerts, and borrower history track active & historical loans', () => {
+  const now = new Date('2026-12-17T12:00:00');
+  const overdueReq: EquipmentRequest = {
+    id: 'eq-r1',
+    docNumber: 'ศน.ศส.01-69/001',
+    academicYear: '2569',
+    type: 'equipment',
+    status: 'borrowed',
+    createdAt: '2026-12-10T09:00',
+    createdByEmail: 't@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูบี', phone: '081' },
+    purpose: 'ถ่ายกิจกรรม',
+    location: 'หอประชุม',
+    borrowDateTime: '2026-12-12T08:00',
+    returnDateTime: '2026-12-15T16:00',
+    durationDays: 4,
+    items: [
+      {
+        equipmentId: 'eq-1',
+        equipmentCode: 'AV-001',
+        equipmentName: 'กล้องวิดีโอ Sony FX30',
+        unit: 'ชุด',
+        quantity: 2,
+        note: '',
+      },
+    ],
+    acceptedTerms: true,
+  };
+
+  assert.equal(isEquipmentOverdue(overdueReq, now), true);
+
+  const metrics = computeDashboardMetrics([overdueReq], now);
+  assert.equal(metrics.overdueCount, 1);
+  assert.equal(metrics.borrowedItemUnits, 2);
+  assert.equal(metrics.pendingCount, 0);
+
+  const alerts = buildImportantAlerts([overdueReq], 'staff', now);
+  assert.equal(alerts.some((a) => a.severity === 'danger'), true);
+
+  const borrowers = getCurrentEquipmentBorrowers('eq-1', [overdueReq], now);
+  assert.equal(borrowers.length, 1);
+  assert.equal(borrowers[0].borrowerName, 'ครูบี');
+  assert.equal(borrowers[0].quantity, 2);
+
+  const history = getEquipmentBorrowHistory('eq-1', [overdueReq], now);
+  assert.equal(history.length, 1);
+});
+
+test('resolveAccountByEmail and getAllowedTabsForRole map permissions accurately', () => {
+  const accounts: AuthorizedAccount[] = [
+    {
+      id: '1',
+      email: 'staff01@srinan.ac.th',
+      name: 'เจ้าหน้าที่ 1',
+      title: 'เจ้าหน้าที่โสตฯ',
+      role: 'staff',
+      department: 'ศูนย์พัฒนาสื่อฯ',
+    },
+  ];
+  assert.equal(resolveAccountByEmail('STAFF01@SRINAN.AC.TH', accounts)?.role, 'staff');
+  assert.equal(resolveAccountByEmail('unknown@srinan.ac.th', accounts), null);
+
+  assert.equal(getAllowedTabsForRole('user').includes('settings'), false);
+  assert.equal(getAllowedTabsForRole('user').includes('inventory'), false);
+  assert.equal(getAllowedTabsForRole('staff').includes('inventory'), true);
+  assert.equal(getAllowedTabsForRole('staff').includes('form-01'), true);
+  assert.equal(getAllowedTabsForRole('head').includes('inventory'), true);
+  assert.equal(getAllowedTabsForRole('head').includes('analytics'), true);
+  assert.equal(getAllowedTabsForRole('admin').includes('settings'), true);
+});
+
+test('canEditRequest and canDeleteRequest enforce pre-approval delete and post-approval lock for user and staff', () => {
+  const pendingReq: EquipmentRequest = {
+    id: 'p1',
+    docNumber: 'ศน.ศส.01-69/010',
+    academicYear: '2569',
+    type: 'equipment',
+    status: 'pending_staff',
+    createdAt: '2026-12-17T08:00',
+    createdByEmail: 'alice@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูอลิซ', phone: '081' },
+    purpose: 'สอน',
+    location: 'ห้อง 1',
+    borrowDateTime: '2026-12-18T08:00',
+    returnDateTime: '2026-12-19T16:00',
+    durationDays: 2,
+    items: [],
+    acceptedTerms: true,
+  };
+
+  const preApprovedReq: EquipmentRequest = {
+    ...pendingReq,
+    id: 'p2',
+    status: 'pending_head',
+    staffReview: {
+      reviewedBy: 'เจ้าหน้าที่',
+      reviewedAt: '2026-12-17T09:00',
+      decision: 'forwarded',
+      assignedHeadUnit: 'media_head',
+      note: 'ผ่านการตรวจเบื้องต้น',
+    },
+  };
+
+  const borrowedReq: EquipmentRequest = {
+    ...preApprovedReq,
+    id: 'p3',
+    status: 'borrowed',
+  };
+
+  assert.equal(hasPreliminaryApproval(pendingReq), false);
+  assert.equal(hasPreliminaryApproval(preApprovedReq), true);
+
+  // Before preliminary approval: owner user & staff can delete and edit; another user cannot
+  assert.equal(canDeleteRequest(pendingReq, 'user', 'alice@srinan.ac.th'), true);
+  assert.equal(canEditRequest(pendingReq, 'user', 'alice@srinan.ac.th'), true);
+  assert.equal(canDeleteRequest(pendingReq, 'user', 'bob@srinan.ac.th'), false);
+  assert.equal(canDeleteRequest(pendingReq, 'staff', 'somchai@srinan.ac.th'), true);
+  assert.equal(canEditRequest(pendingReq, 'staff', 'somchai@srinan.ac.th'), true);
+
+  // Once preliminary or final approval exists: user and staff CANNOT edit or delete
+  assert.equal(canDeleteRequest(preApprovedReq, 'user', 'alice@srinan.ac.th'), false);
+  assert.equal(canEditRequest(preApprovedReq, 'user', 'alice@srinan.ac.th'), false);
+  assert.equal(canDeleteRequest(preApprovedReq, 'staff', 'somchai@srinan.ac.th'), false);
+  assert.equal(canEditRequest(preApprovedReq, 'staff', 'somchai@srinan.ac.th'), false);
+  assert.equal(canEditRequest(borrowedReq, 'staff', 'somchai@srinan.ac.th'), false);
+
+  // Admin retains full management override
+  assert.equal(canEditRequest(borrowedReq, 'admin', 'admin@srinan.ac.th'), true);
+  assert.equal(canDeleteRequest(borrowedReq, 'admin', 'admin@srinan.ac.th'), true);
+});
+
+test('account-scoped alerts show only own account items for user and lock overdue alerts from dismissal', () => {
+  const now = new Date('2026-12-17T12:00:00');
+  const aliceOverdue: EquipmentRequest = {
+    id: 'a-ov',
+    docNumber: 'ศน.ศส.01-69/020',
+    academicYear: '2569',
+    type: 'equipment',
+    status: 'borrowed',
+    createdAt: '2026-12-10T09:00',
+    createdByEmail: 'alice@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูอลิซ', phone: '081' },
+    purpose: 'ถ่ายภาพ',
+    location: 'หอประชุม',
+    borrowDateTime: '2026-12-11T08:00',
+    returnDateTime: '2026-12-14T16:00',
+    durationDays: 4,
+    items: [],
+    acceptedTerms: true,
+  };
+  const bobApproved: StudioRequest = {
+    id: 'b-app',
+    docNumber: 'ศน.ศส.02-69/020',
+    academicYear: '2569',
+    type: 'studio',
+    status: 'approved',
+    createdAt: '2026-12-16T09:00',
+    createdByEmail: 'bob@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูบ็อบ', phone: '082' },
+    activityName: 'บันทึกเทปวิชาเคมี',
+    attendeeCount: 4,
+    startDateTime: '2026-12-20T09:00',
+    endDateTime: '2026-12-20T11:00',
+    coordinatorName: 'ครูบ็อบ',
+    coordinatorPhone: '082',
+  };
+
+  // Alice sees ONLY her own overdue alert (non-dismissible) and NOT Bob's approved alert
+  const aliceAlerts = buildImportantAlerts([aliceOverdue, bobApproved], 'user', now, 'alice@srinan.ac.th');
+  assert.equal(aliceAlerts.length, 1);
+  assert.equal(aliceAlerts[0].id, 'overdue-a-ov');
+  assert.equal(aliceAlerts[0].dismissible, false);
+
+  // Bob sees ONLY his own approved alert (dismissible) and NOT Alice's overdue alert
+  const bobAlerts = buildImportantAlerts([aliceOverdue, bobApproved], 'user', now, 'bob@srinan.ac.th');
+  assert.equal(bobAlerts.length, 1);
+  assert.equal(bobAlerts[0].id, 'approved-b-app');
+  assert.equal(bobAlerts[0].dismissible, true);
+
+  // Guest (empty email) sees 0 personal alerts
+  const guestAlerts = buildImportantAlerts([aliceOverdue, bobApproved], 'user', now, '');
+  assert.equal(guestAlerts.length, 0);
+});
+
+test('isRequestCompletedOrPast and getEquipmentLoansByDate identify past items and multi-day loans', () => {
+  const now = new Date('2026-12-17T14:00:00');
+  const returnedEq: EquipmentRequest = {
+    id: 'r-1',
+    docNumber: 'ศน.ศส.01-69/001',
+    academicYear: '2569',
+    type: 'equipment',
+    status: 'returned',
+    createdAt: '2026-12-01T08:00',
+    createdByEmail: 'a@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูเอ', phone: '081' },
+    purpose: 'สอน',
+    location: 'ห้อง 1',
+    borrowDateTime: '2026-12-02T08:00',
+    returnDateTime: '2026-12-04T16:00',
+    durationDays: 3,
+    items: [],
+    acceptedTerms: true,
+  };
+  const pastStudio: StudioRequest = {
+    id: 's-past',
+    docNumber: 'ศน.ศส.02-69/001',
+    academicYear: '2569',
+    type: 'studio',
+    status: 'approved',
+    createdAt: '2026-12-01T08:00',
+    createdByEmail: 'a@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูเอ', phone: '081' },
+    activityName: 'บันทึกเทปเก่า',
+    attendeeCount: 3,
+    startDateTime: '2026-12-10T09:00',
+    endDateTime: '2026-12-10T11:00',
+    coordinatorName: 'ครูเอ',
+    coordinatorPhone: '081',
+  };
+  const upcomingStudio: StudioRequest = {
+    ...pastStudio,
+    id: 's-future',
+    startDateTime: '2026-12-20T09:00',
+    endDateTime: '2026-12-20T11:00',
+  };
+
+  assert.equal(isRequestCompletedOrPast(returnedEq, now), true);
+  assert.equal(isRequestCompletedOrPast(pastStudio, now), true);
+  assert.equal(isRequestCompletedOrPast(upcomingStudio, now), false);
+
+  const byDate = getEquipmentLoansByDate([returnedEq]);
+  assert.equal(byDate.get('2026-12-02')?.length, 1);
+  assert.equal(byDate.get('2026-12-03')?.length, 1);
+  assert.equal(byDate.get('2026-12-04')?.length, 1);
+  assert.equal(byDate.get('2026-12-05'), undefined);
+});
+
+test('stripUndefined removes nested undefined properties safely for Firestore writes', () => {
+  const payload = {
+    id: 'req-1',
+    note: undefined,
+    nested: {
+      name: 'ครูสมชาย',
+      advisorName: undefined,
+      count: 0,
+      active: false,
+      empty: '',
+    },
+    list: [{ a: 1, b: undefined }, { a: 2 }],
+  };
+  const cleaned = stripUndefined(payload);
+  assert.deepEqual(cleaned, {
+    id: 'req-1',
+    nested: {
+      name: 'ครูสมชาย',
+      count: 0,
+      active: false,
+      empty: '',
+    },
+    list: [{ a: 1 }, { a: 2 }],
+  });
+  assert.equal('note' in cleaned, false);
+  assert.equal('advisorName' in cleaned.nested, false);
+});
+
+test('isEmailAllowedForLogin and resolveEffectiveRole enforce @srinan.ac.th and authorized roles', () => {
+  const accounts: AuthorizedAccount[] = [
+    {
+      id: '1',
+      email: 'staff@srinan.ac.th',
+      name: 'เจ้าหน้าที่',
+      title: 'เจ้าหน้าที่สื่อฯ',
+      role: 'staff',
+      department: 'ศูนย์สื่อฯ',
+    },
+    {
+      id: '2',
+      email: 'head@srinan.ac.th',
+      name: 'หัวหน้างาน',
+      title: 'หัวหน้างานสื่อฯ',
+      role: 'head',
+      headUnit: 'media_head',
+      department: 'ศูนย์สื่อฯ',
+    },
+  ];
+
+  // School domain users allowed; default to user role if unlisted
+  assert.equal(isEmailAllowedForLogin('student123@srinan.ac.th', accounts), true);
+  assert.equal(resolveEffectiveRole('student123@srinan.ac.th', accounts).role, 'user');
+
+  // Authorized school staff/head resolve exact role & headUnit
+  assert.equal(resolveEffectiveRole('STAFF@SRINAN.AC.TH', accounts).role, 'staff');
+  assert.equal(resolveEffectiveRole('head@srinan.ac.th', accounts).headUnit, 'media_head');
+
+  // Bootstrap owner admin allowed and resolves to admin
+  assert.equal(isEmailAllowedForLogin('alongkot.sut@gmail.com', accounts), true);
+  assert.equal(resolveEffectiveRole('alongkot.sut@gmail.com', accounts).role, 'admin');
+
+  // Random external Gmail rejected
+  assert.equal(isEmailAllowedForLogin('outsider@gmail.com', accounts), false);
+  assert.equal(isEmailAllowedForLogin('', accounts), false);
+});
+
+
+

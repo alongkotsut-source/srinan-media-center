@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper Functions
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isSchoolEmail() {
+      return isSignedIn() && userEmail().matches('^[^@\\s]+@srinan\\.ac\\.th$');
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return hasUserDoc()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'user';
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() && userEmail() == 'alongkot.sut@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || userRole() == 'admin';
+    }
+
+    function isStaffOrHigher() {
+      return isAdmin() || userRole() in ['staff', 'head'];
+    }
+
+    function isAuthorizedSchoolUser() {
+      return isSchoolEmail() || isAdmin() || hasUserDoc();
+    }
+
+    // Connection check document (read-only ping)
+    match /test/connection {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // System Settings (readable by signed-in school users; writable only by Admin)
+    match /settings/system {
+      allow read: if isAuthorizedSchoolUser();
+      allow write: if isAdmin();
+    }
+
+    // User Profiles (users can read/update own basic profile; only Admin can change roles)
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isStaffOrHigher());
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && (
+          isBootstrapAdmin()
+          || request.resource.data.role == 'user'
+        );
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+        );
+      allow delete: if isAdmin();
+    }
+
+    // Equipment Catalog (readable by signed-in users; managed by Staff/Head/Admin)
+    match /equipment/{equipmentId} {
+      allow read: if isAuthorizedSchoolUser();
+      allow create, update: if isStaffOrHigher()
+        && request.resource.data.totalQty is number
+        && request.resource.data.totalQty >= 1
+        && request.resource.data.availableQty is number
+        && request.resource.data.availableQty >= 0
+        && request.resource.data.availableQty <= request.resource.data.totalQty;
+      allow delete: if isStaffOrHigher();
+    }
+
+    // Service Requests (ศน.ศส.01 Equipment & ศน.ศส.02 Studio)
+    match /requests/{requestId} {
+      // Signed-in school users read requests to inspect live calendar bookings & own items
+      allow read: if isAuthorizedSchoolUser();
+
+      // Any authorized school user can submit a new request under their own email
+      allow create: if isAuthorizedSchoolUser()
+        && request.resource.data.createdByEmail.lower() == userEmail()
+        && request.resource.data.status == 'pending_staff'
+        && request.resource.data.type in ['equipment', 'studio'];
+
+      // Staff/Head/Admin can process workflow updates;
+      // Owner can edit pre-approval (pending_staff) or initiate equipment return (borrowed -> return_pending_staff)
+      allow update: if isStaffOrHigher()
+        || (
+          isAuthorizedSchoolUser()
+          && resource.data.createdByEmail.lower() == userEmail()
+          && (
+            (resource.data.status == 'pending_staff' && request.resource.data.status == 'pending_staff')
+            || (resource.data.type == 'equipment' && resource.data.status == 'borrowed' && request.resource.data.status == 'return_pending_staff')
+          )
+        );
+
+      // Owner & Staff can delete only before preliminary approval (pending_staff); Admin/Head can manage
+      allow delete: if isAdmin()
+        || userRole() == 'head'
+        || (
+          isAuthorizedSchoolUser()
+          && resource.data.status == 'pending_staff'
+          && (resource.data.createdByEmail.lower() == userEmail() || userRole() == 'staff')
+        );
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

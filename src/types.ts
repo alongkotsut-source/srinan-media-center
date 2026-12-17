@@ -1,0 +1,174 @@
+export type UserRole = 'user' | 'staff' | 'head' | 'admin';
+
+export type HeadUnit = 'media_head' | 'av_head';
+
+export type RequesterType = 'teacher' | 'student';
+
+export type RequestType = 'equipment' | 'studio';
+
+export type RequestStatus =
+  | 'pending_staff'
+  | 'pending_head'
+  | 'borrowed'
+  | 'return_pending_staff'
+  | 'return_pending_head'
+  | 'returned'
+  | 'approved'
+  | 'rejected';
+
+export type ReturnCondition = 'complete' | 'incomplete';
+
+export type NavTab =
+  | 'dashboard'
+  | 'form-01'
+  | 'form-02'
+  | 'requests'
+  | 'inventory'
+  | 'analytics'
+  | 'settings';
+
+export interface DemoUserProfile {
+  email: string;
+  name: string;
+  role: UserRole;
+  headUnit?: HeadUnit;
+  title: string;
+  department: string;
+}
+
+export interface AuthorizedAccount {
+  id: string;
+  email: string;
+  name: string;
+  title: string;
+  role: UserRole;
+  headUnit?: HeadUnit;
+  department: string;
+}
+
+export interface EquipmentItem {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  totalQty: number;
+  availableQty: number;
+  unit: string;
+  status: 'active' | 'maintenance';
+}
+
+export interface RequestedEquipmentLine {
+  equipmentId: string;
+  equipmentCode: string;
+  equipmentName: string;
+  unit: string;
+  quantity: number;
+  note: string;
+}
+
+export interface RequesterInfo {
+  type: RequesterType;
+  fullName: string;
+  phone: string;
+  // Teacher fields
+  position?: string;
+  department?: string;
+  // Student fields
+  grade?: string;
+  studentNumber?: string;
+  studentId?: string;
+  advisorName?: string;
+  subject?: string;
+}
+
+export interface TimeSlot {
+  startDateTime: string; // YYYY-MM-DDTHH:mm
+  endDateTime: string; // YYYY-MM-DDTHH:mm
+}
+
+export interface StaffReviewInfo {
+  reviewedBy: string;
+  reviewedAt: string;
+  decision: 'forwarded' | 'rejected';
+  assignedHeadUnit?: HeadUnit;
+  note: string;
+}
+
+export interface HeadApprovalInfo {
+  approvedBy: string;
+  approverTitle: string;
+  headUnit: HeadUnit;
+  approvedAt: string;
+  decision: 'approved' | 'rejected';
+  comment: string;
+}
+
+export interface ReturnWorkflowInfo {
+  initiatedAt?: string;
+  staffCheckedBy?: string;
+  staffCheckedAt?: string;
+  condition?: ReturnCondition;
+  staffNote?: string;
+  headAcknowledgedBy?: string;
+  headAcknowledgedTitle?: string;
+  headAcknowledgedAt?: string;
+}
+
+export interface BaseRequest {
+  id: string;
+  docNumber: string;
+  academicYear: string; // e.g. '2569', '2568'
+  type: RequestType;
+  status: RequestStatus;
+  createdAt: string;
+  createdByEmail: string;
+  requester: RequesterInfo;
+  staffReview?: StaffReviewInfo;
+  headApproval?: HeadApprovalInfo;
+}
+
+export interface EquipmentRequest extends BaseRequest {
+  type: 'equipment';
+  purpose: string;
+  location: string;
+  borrowDateTime: string; // ISO local datetime string YYYY-MM-DDTHH:mm
+  returnDateTime: string; // ISO local datetime string YYYY-MM-DDTHH:mm
+  durationDays: number;
+  items: RequestedEquipmentLine[];
+  acceptedTerms: boolean;
+  returnInfo?: ReturnWorkflowInfo;
+}
+
+export interface StudioRequest extends BaseRequest {
+  type: 'studio';
+  activityName: string;
+  attendeeCount: number;
+  subject?: string;
+  startDateTime: string; // YYYY-MM-DDTHH:mm (primary/first slot)
+  endDateTime: string; // YYYY-MM-DDTHH:mm (primary/first slot)
+  timeSlots?: TimeSlot[]; // supports multiple days / time ranges
+  coordinatorName: string;
+  coordinatorPhone: string;
+}
+
+export type ServiceRequest = EquipmentRequest | StudioRequest;
+
+export interface SystemSettings {
+  schoolName: string;
+  centerName: string;
+  logoDataUrl?: string;
+  activeAcademicYear: string;
+  academicYears: string[];
+  workingHoursStart: string; // HH:mm e.g. '08:00'
+  workingHoursEnd: string; // HH:mm e.g. '16:30'
+  afterHoursWarningText: string;
+  equipmentTermsText: string;
+  studioNoticeText: string;
+  staffOfficerName: string;
+  staffOfficerTitle: string;
+  mediaHeadName: string;
+  mediaHeadTitle: string;
+  avHeadName: string;
+  avHeadTitle: string;
+  authorizedAccounts: AuthorizedAccount[];
+}

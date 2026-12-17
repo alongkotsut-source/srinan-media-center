@@ -1,0 +1,781 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  Database,
+  ImagePlus,
+  Loader2,
+  Plus,
+  Save,
+  Star,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import type { AuthorizedAccount, HeadUnit, SystemSettings, UserRole } from '../types';
+import {
+  getHeadUnitLabel,
+  getRoleLabel,
+  validateAcademicYear,
+  validateSchoolEmail,
+} from '../utils/workflow';
+import { SchoolCrest } from './SchoolCrest';
+
+interface SettingsViewProps {
+  settings: SystemSettings;
+  onSaveSettings: (next: SystemSettings) => void | Promise<void>;
+  onSeedStarterData: () => void | Promise<void>;
+  isSeedingData?: boolean;
+}
+
+export function SettingsView({
+  settings,
+  onSaveSettings,
+  onSeedStarterData,
+  isSeedingData = false,
+}: SettingsViewProps) {
+  const [draft, setDraft] = useState<SystemSettings>(settings);
+  const [newYearInput, setNewYearInput] = useState('');
+  const [yearError, setYearError] = useState('');
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  // Logo upload state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoError, setLogoError] = useState('');
+
+  // New authorized account state
+  const [accName, setAccName] = useState('');
+  const [accTitle, setAccTitle] = useState('');
+  const [accEmail, setAccEmail] = useState('');
+  const [accRole, setAccRole] = useState<UserRole>('staff');
+  const [accHeadUnit, setAccHeadUnit] = useState<HeadUnit>('media_head');
+  const [accError, setAccError] = useState('');
+
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const flashSaved = () => {
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 3000);
+  };
+
+  // --- Academic Year handlers ---
+  const handleAddAcademicYear = () => {
+    const cleaned = newYearInput.trim();
+    if (!validateAcademicYear(cleaned)) {
+      setYearError('กรุณากรอกปีการศึกษาเป็นตัวเลข พ.ศ. 4 หลัก (เช่น 2570)');
+      return;
+    }
+    if (draft.academicYears.includes(cleaned)) {
+      setYearError(`มีปีการศึกษา ${cleaned} อยู่ในระบบแล้ว`);
+      return;
+    }
+    const nextYears = [...draft.academicYears, cleaned].sort((a, b) => b.localeCompare(a));
+    const updated: SystemSettings = { ...draft, academicYears: nextYears };
+    setDraft(updated);
+    onSaveSettings(updated);
+    setNewYearInput('');
+    setYearError('');
+    flashSaved();
+  };
+
+  const handleSetActiveYear = (year: string) => {
+    const updated: SystemSettings = { ...draft, activeAcademicYear: year };
+    setDraft(updated);
+    onSaveSettings(updated);
+    flashSaved();
+  };
+
+  const handleRemoveAcademicYear = (year: string) => {
+    if (year === draft.activeAcademicYear || draft.academicYears.length <= 1) return;
+    const nextYears = draft.academicYears.filter((y) => y !== year);
+    const updated: SystemSettings = { ...draft, academicYears: nextYears };
+    setDraft(updated);
+    onSaveSettings(updated);
+  };
+
+  // --- Logo upload handlers ---
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setLogoError('กรุณาเลือกไฟล์รูปภาพ (PNG, JPG, WebP หรือ SVG)');
+      return;
+    }
+    if (file.size > 1.5 * 1024 * 1024) {
+      setLogoError('ขนาดไฟล์โลโก้ต้องไม่เกิน 1.5 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const updated: SystemSettings = { ...draft, logoDataUrl: dataUrl };
+      setDraft(updated);
+      onSaveSettings(updated);
+      setLogoError('');
+      flashSaved();
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetLogo = () => {
+    const updated: SystemSettings = { ...draft, logoDataUrl: '' };
+    setDraft(updated);
+    onSaveSettings(updated);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    setLogoError('');
+    flashSaved();
+  };
+
+  // --- Authorized Account / Staff & Role Email handlers ---
+  const handleAddAccount = () => {
+    const emailClean = accEmail.trim().toLowerCase();
+    if (!accName.trim()) {
+      setAccError('กรุณากรอกชื่อ-นามสกุล');
+      return;
+    }
+    if (!validateSchoolEmail(emailClean)) {
+      setAccError('กรุณากรอกอีเมลสถาบันที่ลงท้ายด้วย @srinan.ac.th เท่านั้น');
+      return;
+    }
+    if (draft.authorizedAccounts.some((a) => a.email.toLowerCase() === emailClean)) {
+      setAccError(`อีเมล ${emailClean} มีอยู่ในรายการสิทธิ์แล้ว`);
+      return;
+    }
+
+    const created: AuthorizedAccount = {
+      id: `acc-${Date.now()}`,
+      name: accName.trim(),
+      title: accTitle.trim() || getRoleLabel(accRole),
+      email: emailClean,
+      role: accRole,
+      headUnit: accRole === 'head' ? accHeadUnit : undefined,
+      department: 'ศูนย์พัฒนาสื่อ นวัตกรรมฯ',
+    };
+
+    const updated: SystemSettings = {
+      ...draft,
+      authorizedAccounts: [created, ...draft.authorizedAccounts],
+    };
+    setDraft(updated);
+    onSaveSettings(updated);
+    setAccName('');
+    setAccTitle('');
+    setAccEmail('');
+    setAccError('');
+    flashSaved();
+  };
+
+  const handleUpdateAccountRole = (id: string, nextRole: UserRole) => {
+    const updated: SystemSettings = {
+      ...draft,
+      authorizedAccounts: draft.authorizedAccounts.map((acc) =>
+        acc.id === id
+          ? {
+              ...acc,
+              role: nextRole,
+              headUnit: nextRole === 'head' ? acc.headUnit || 'media_head' : undefined,
+            }
+          : acc
+      ),
+    };
+    setDraft(updated);
+    onSaveSettings(updated);
+    flashSaved();
+  };
+
+  const handleRemoveAccount = (id: string) => {
+    if (draft.authorizedAccounts.length <= 1) return;
+    const updated: SystemSettings = {
+      ...draft,
+      authorizedAccounts: draft.authorizedAccounts.filter((acc) => acc.id !== id),
+    };
+    setDraft(updated);
+    onSaveSettings(updated);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveSettings(draft);
+    flashSaved();
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6">
+      <div>
+        <div className="text-xs font-semibold text-[#1D63B8]">
+          ผู้ดูแลระบบ · จัดการโครงสร้างข้อมูล สิทธิ์ผู้ใช้ และเอกสาร
+        </div>
+        <h1 className="font-display text-2xl font-bold text-[#0F294A] mt-0.5">
+          ตั้งค่าระบบ ปีการศึกษา โลโก้ และสิทธิ์การเข้าใช้งาน
+        </h1>
+        <p className="text-sm text-slate-600 mt-0.5">
+          กำหนดปีการศึกษา อัปโหลดโลโก้เว็บไซต์ จัดการอีเมลสิทธิ์เจ้าหน้าที่/ผู้ใช้งาน เวลาทำการ และข้อความบนเอกสารราชการ
+        </p>
+      </div>
+
+      {savedNotice && (
+        <div
+          role="status"
+          className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          <span>บันทึกการตั้งค่าระบบเรียบร้อยแล้ว</span>
+        </div>
+      )}
+
+      {/* Section 1: Academic Year Management */}
+      <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-6 py-4 bg-[#F0F5FC] border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <CalendarDays className="w-4 h-4 text-[#1D63B8] shrink-0" />
+            <h2 className="font-display text-base font-semibold text-[#0F294A]">
+              1. จัดการปีการศึกษา (แยกเก็บและแสดงผลข้อมูลรายปี)
+            </h2>
+          </div>
+          <span className="text-xs font-semibold text-[#1D63B8] tabular-nums whitespace-nowrap">
+            ปีปัจจุบัน: {draft.activeAcademicYear}
+          </span>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div className="flex-1 max-w-xs">
+              <label
+                htmlFor="new-academic-year"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                เพิ่มปีการศึกษาใหม่ (พ.ศ.)
+              </label>
+              <input
+                id="new-academic-year"
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={newYearInput}
+                onChange={(e) => {
+                  setNewYearInput(e.target.value);
+                  if (yearError) setYearError('');
+                }}
+                placeholder="เช่น 2570"
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleAddAcademicYear}
+              className="px-4 py-2 text-sm font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>เพิ่มปีการศึกษา</span>
+            </button>
+          </div>
+
+          {yearError && (
+            <p role="alert" className="text-xs text-red-600 font-medium">
+              {yearError}
+            </p>
+          )}
+
+          <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
+            {draft.academicYears.map((year) => {
+              const isCurrent = year === draft.activeAcademicYear;
+              return (
+                <div
+                  key={year}
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="font-display font-semibold text-[#0F294A] tabular-nums">
+                      ปีการศึกษา {year}
+                    </span>
+                    {isCurrent && (
+                      <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
+                        <Star className="w-3.5 h-3.5 fill-emerald-600 text-emerald-600" />
+                        <span>ปีการศึกษาปัจจุบัน (ใช้สร้างคำร้องใหม่)</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {!isCurrent && (
+                      <button
+                        type="button"
+                        onClick={() => handleSetActiveYear(year)}
+                        className="px-3 py-1.5 text-xs font-medium text-[#0F294A] bg-slate-100 hover:bg-sky-50 hover:text-[#1D63B8] rounded-md transition-colors cursor-pointer"
+                      >
+                        ตั้งเป็นปีปัจจุบัน
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAcademicYear(year)}
+                      disabled={isCurrent || draft.academicYears.length <= 1}
+                      aria-label={`ลบปีการศึกษา ${year}`}
+                      className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Section 2: Website Logo Upload */}
+      <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-6 py-4 bg-white border-b border-slate-100 flex items-center gap-2.5">
+          <ImagePlus className="w-4 h-4 text-[#1D63B8] shrink-0" />
+          <h2 className="font-display text-base font-semibold text-[#0F294A]">
+            2. อัปโหลดโลโก้เว็บไซต์และหัวเอกสารราชการ
+          </h2>
+        </div>
+
+        <div className="p-6 flex flex-col sm:flex-row sm:items-center gap-6">
+          <div className="flex items-center gap-4 shrink-0">
+            <div className="p-2 rounded-xl border border-slate-200 bg-slate-50">
+              <SchoolCrest className="w-16 h-16" logoUrl={draft.logoDataUrl} />
+            </div>
+            <div className="text-xs text-slate-600 space-y-1">
+              <div className="font-semibold text-[#0F294A]">ตัวอย่างโลโก้ปัจจุบัน</div>
+              <div>แสดงผลบนแถบเมนู หน้าเข้าสู่ระบบ และหัวเอกสาร PDF</div>
+            </div>
+          </div>
+
+          <div className="flex-1 space-y-2.5">
+            <input
+              ref={fileInputRef}
+              id="logo-upload-input"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              onChange={handleLogoFileChange}
+              className="hidden"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4" />
+                <span>เลือกไฟล์โลโก้ใหม่</span>
+              </button>
+              {draft.logoDataUrl && (
+                <button
+                  type="button"
+                  onClick={handleResetLogo}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  กลับไปใช้ตราสัญลักษณ์เริ่มต้น
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              รองรับไฟล์ PNG, JPG, WebP หรือ SVG (แนะนำอัตราส่วน 1:1 ขนาดไม่เกิน 1.5 MB)
+            </p>
+            {logoError && (
+              <p role="alert" className="text-xs text-red-600 font-medium">
+                {logoError}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Section 3: Authorized Staff / Users & Role Email Permissions */}
+      <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-6 py-4 bg-[#F0F5FC] border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Users className="w-4 h-4 text-[#1D63B8] shrink-0" />
+            <h2 className="font-display text-base font-semibold text-[#0F294A]">
+              3. จัดการรายชื่อเจ้าหน้าที่ บุคคลสิทธิ์อื่นๆ และอีเมลล็อกอิน
+            </h2>
+          </div>
+          <span className="text-xs font-semibold text-slate-600 tabular-nums">
+            ทั้งหมด {draft.authorizedAccounts.length} บัญชี
+          </span>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
+            <div className="text-xs font-semibold text-[#0F294A]">
+              เพิ่มรายชื่อและกำหนดสิทธิ์ตามอีเมล @srinan.ac.th
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label htmlFor="acc-name" className="block text-xs font-medium text-slate-700 mb-1">
+                  ชื่อ-นามสกุล
+                </label>
+                <input
+                  id="acc-name"
+                  type="text"
+                  value={accName}
+                  onChange={(e) => setAccName(e.target.value)}
+                  placeholder="เช่น นายวิทยา สื่อสาร"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="acc-email" className="block text-xs font-medium text-slate-700 mb-1">
+                  อีเมลสำหรับล็อกอิน
+                </label>
+                <input
+                  id="acc-email"
+                  type="email"
+                  value={accEmail}
+                  onChange={(e) => setAccEmail(e.target.value)}
+                  placeholder="name@srinan.ac.th"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="acc-title" className="block text-xs font-medium text-slate-700 mb-1">
+                  ตำแหน่ง
+                </label>
+                <input
+                  id="acc-title"
+                  type="text"
+                  value={accTitle}
+                  onChange={(e) => setAccTitle(e.target.value)}
+                  placeholder="เช่น เจ้าหน้าที่โสตฯ"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="acc-role" className="block text-xs font-medium text-slate-700 mb-1">
+                  กำหนดสิทธิ์ (บทบาท)
+                </label>
+                <select
+                  id="acc-role"
+                  value={accRole}
+                  onChange={(e) => setAccRole(e.target.value as UserRole)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
+                  <option value="head">หัวหน้างานฯ (Head)</option>
+                  <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                  <option value="user">ผู้ใช้งานทั่วไป (ครู/นักเรียน)</option>
+                </select>
+              </div>
+            </div>
+
+            {accRole === 'head' && (
+              <div className="max-w-xs">
+                <label htmlFor="acc-head-unit" className="block text-xs font-medium text-slate-700 mb-1">
+                  สายอนุมัติหัวหน้างาน
+                </label>
+                <select
+                  id="acc-head-unit"
+                  value={accHeadUnit}
+                  onChange={(e) => setAccHeadUnit(e.target.value as HeadUnit)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="media_head">หัวหน้างานศูนย์พัฒนาสื่อฯ</option>
+                  <option value="av_head">หัวหน้างานโสตทัศนศึกษา</option>
+                </select>
+              </div>
+            )}
+
+            {accError && (
+              <p role="alert" className="text-xs text-red-600 font-medium">
+                {accError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleAddAccount}
+              className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>เพิ่มรายชื่อและสิทธิ์เข้าใช้งาน</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-3 font-semibold">ชื่อ-นามสกุลและตำแหน่ง</th>
+                  <th className="py-2.5 px-3 font-semibold">อีเมลล็อกอิน</th>
+                  <th className="py-2.5 px-3 font-semibold">สิทธิ์การใช้งาน</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">ลบ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {draft.authorizedAccounts.map((acc) => (
+                  <tr key={acc.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3">
+                      <div className="font-semibold text-slate-900">{acc.name}</div>
+                      <div className="text-slate-500">
+                        {acc.title}
+                        {acc.role === 'head' && acc.headUnit
+                          ? ` · ${getHeadUnitLabel(acc.headUnit)}`
+                          : ''}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 font-medium text-[#0F294A] whitespace-nowrap">
+                      {acc.email}
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <select
+                        aria-label={`เปลี่ยนสิทธิ์ของ ${acc.name}`}
+                        value={acc.role}
+                        onChange={(e) =>
+                          handleUpdateAccountRole(acc.id, e.target.value as UserRole)
+                        }
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                      >
+                        <option value="user">ผู้ใช้งานทั่วไป (User)</option>
+                        <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
+                        <option value="head">หัวหน้างานฯ (Head)</option>
+                        <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                      </select>
+                    </td>
+                    <td className="py-2.5 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAccount(acc.id)}
+                        disabled={draft.authorizedAccounts.length <= 1}
+                        aria-label={`ลบบัญชี ${acc.name}`}
+                        className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Section 4: Working Hours & After-Hours Alert */}
+        <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-6 py-4 bg-white border-b border-slate-100 flex items-center gap-2.5">
+            <Clock className="w-4 h-4 text-[#1D63B8] shrink-0" />
+            <h2 className="font-display text-base font-semibold text-[#0F294A]">
+              4. กำหนดเวลาทำการและข้อความแจ้งเตือนนอกเวลาทำการ
+            </h2>
+          </div>
+
+          <div className="p-6 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="set-work-start"
+                  className="block text-sm font-medium text-slate-700 mb-1.5"
+                >
+                  เวลาเปิดทำการ (24 ชั่วโมง)
+                </label>
+                <input
+                  id="set-work-start"
+                  type="time"
+                  value={draft.workingHoursStart}
+                  onChange={(e) => setDraft({ ...draft, workingHoursStart: e.target.value })}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="set-work-end"
+                  className="block text-sm font-medium text-slate-700 mb-1.5"
+                >
+                  เวลาปิดทำการ (24 ชั่วโมง)
+                </label>
+                <input
+                  id="set-work-end"
+                  type="time"
+                  value={draft.workingHoursEnd}
+                  onChange={(e) => setDraft({ ...draft, workingHoursEnd: e.target.value })}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="set-after-hours-text"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                ข้อความแจ้งเตือนเมื่อเลือกวัน-เวลานอกเวลาทำการหรือวันหยุด
+              </label>
+              <textarea
+                id="set-after-hours-text"
+                rows={2}
+                value={draft.afterHoursWarningText}
+                onChange={(e) => setDraft({ ...draft, afterHoursWarningText: e.target.value })}
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Section 5: Terms & Notice */}
+        <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-6 py-4 bg-[#F4F6FA] border-b border-slate-200">
+            <h2 className="font-display text-base font-semibold text-[#0F294A]">
+              5. ข้อความเงื่อนไขและหมายเหตุบนแบบฟอร์ม
+            </h2>
+          </div>
+
+          <div className="p-6 space-y-4">
+            <div>
+              <label
+                htmlFor="set-eq-terms"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                เงื่อนไขความรับผิดชอบการยืมอุปกรณ์ (แสดงบนฟอร์ม ศน.ศส.01 และใบพิมพ์ PDF)
+              </label>
+              <textarea
+                id="set-eq-terms"
+                rows={4}
+                value={draft.equipmentTermsText}
+                onChange={(e) => setDraft({ ...draft, equipmentTermsText: e.target.value })}
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="set-st-notice"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                หมายเหตุการจัดเก็บห้องสตูดิโอคืนสภาพเดิม (แสดงบนฟอร์ม ศน.ศส.02 และใบพิมพ์ PDF)
+              </label>
+              <textarea
+                id="set-st-notice"
+                rows={4}
+                value={draft.studioNoticeText}
+                onChange={(e) => setDraft({ ...draft, studioNoticeText: e.target.value })}
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Section 6: Default Signatories on PDF */}
+        <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-6 py-4 bg-[#F4F6FA] border-b border-slate-200">
+            <h2 className="font-display text-base font-semibold text-[#0F294A]">
+              6. รายชื่อและตำแหน่งผู้อนุมัติเริ่มต้นบนเอกสารราชการ PDF
+            </h2>
+          </div>
+
+          <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="set-staff-name" className="block text-sm font-medium text-slate-700 mb-1">
+                ชื่อเจ้าหน้าที่สื่อและโสตฯ
+              </label>
+              <input
+                id="set-staff-name"
+                type="text"
+                value={draft.staffOfficerName}
+                onChange={(e) => setDraft({ ...draft, staffOfficerName: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-staff-title" className="block text-sm font-medium text-slate-700 mb-1">
+                ตำแหน่งเจ้าหน้าที่สื่อและโสตฯ
+              </label>
+              <input
+                id="set-staff-title"
+                type="text"
+                value={draft.staffOfficerTitle}
+                onChange={(e) => setDraft({ ...draft, staffOfficerTitle: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="set-media-name" className="block text-sm font-medium text-slate-700 mb-1">
+                ชื่อหัวหน้างานศูนย์พัฒนาสื่อฯ
+              </label>
+              <input
+                id="set-media-name"
+                type="text"
+                value={draft.mediaHeadName}
+                onChange={(e) => setDraft({ ...draft, mediaHeadName: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-media-title" className="block text-sm font-medium text-slate-700 mb-1">
+                ตำแหน่งหัวหน้างานศูนย์พัฒนาสื่อฯ
+              </label>
+              <input
+                id="set-media-title"
+                type="text"
+                value={draft.mediaHeadTitle}
+                onChange={(e) => setDraft({ ...draft, mediaHeadTitle: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="set-av-name" className="block text-sm font-medium text-slate-700 mb-1">
+                ชื่อหัวหน้างานโสตทัศนศึกษา
+              </label>
+              <input
+                id="set-av-name"
+                type="text"
+                value={draft.avHeadName}
+                onChange={(e) => setDraft({ ...draft, avHeadName: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="set-av-title" className="block text-sm font-medium text-slate-700 mb-1">
+                ตำแหน่งหัวหน้างานโสตทัศนศึกษา
+              </label>
+              <input
+                id="set-av-title"
+                type="text"
+                value={draft.avHeadTitle}
+                onChange={(e) => setDraft({ ...draft, avHeadTitle: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+        </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            disabled={isSeedingData}
+            onClick={onSeedStarterData}
+            className="px-4 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-sky-50 hover:text-[#1D63B8] disabled:opacity-60 border border-slate-300 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            {isSeedingData ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Database className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isSeedingData
+                ? 'กำลังบันทึกข้อมูลตั้งต้น...'
+                : 'นำเข้าข้อมูลคลังอุปกรณ์ตั้งต้นเข้า Firestore'}
+            </span>
+          </button>
+
+          <button
+            type="submit"
+            className="px-5 py-2.5 text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-2 cursor-pointer shadow-sm"
+          >
+            <Save className="w-4 h-4" />
+            <span>บันทึกการตั้งค่าลง Firestore</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

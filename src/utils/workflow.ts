@@ -1,0 +1,1157 @@
+import type {
+  AuthorizedAccount,
+  EquipmentItem,
+  EquipmentRequest,
+  HeadUnit,
+  NavTab,
+  RequestedEquipmentLine,
+  RequestStatus,
+  RequestType,
+  ServiceRequest,
+  StudioRequest,
+  TimeSlot,
+  UserRole,
+} from '../types';
+
+export const THAI_MONTHS_FULL = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+];
+
+export const THAI_MONTHS_SHORT = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+];
+
+/**
+ * 8 Learning Areas + Guidance + Other (custom text)
+ */
+export const TEACHER_DEPARTMENTS = [
+  'ภาษาไทย',
+  'คณิตศาสตร์',
+  'วิทยาศาสตร์และเทคโนโลยี',
+  'สังคมศึกษา ศาสนา และวัฒนธรรม',
+  'สุขศึกษาและพลศึกษา',
+  'ศิลปะ',
+  'การงานอาชีพ',
+  'ภาษาต่างประเทศ',
+  'งานแนะแนว',
+] as const;
+
+export const OTHER_DEPARTMENT_VALUE = '__other__';
+
+/**
+ * Thailand Public Holidays (Google Calendar - Holidays in Thailand, 2024-2028)
+ */
+const FIXED_THAI_HOLIDAYS: Record<string, string> = {
+  '01-01': 'วันขึ้นปีใหม่',
+  '04-06': 'วันจักรี',
+  '04-13': 'วันสงกรานต์',
+  '04-14': 'วันสงกรานต์',
+  '04-15': 'วันสงกรานต์',
+  '05-01': 'วันแรงงานแห่งชาติ',
+  '05-04': 'วันฉัตรมงคล',
+  '06-03': 'วันเฉลิมพระชนมพรรษาพระราชินี',
+  '07-28': 'วันเฉลิมพระชนมพรรษา ร.10',
+  '08-12': 'วันแม่แห่งชาติ',
+  '10-13': 'วันนวมินทรมหาราช',
+  '10-23': 'วันปิยมหาราช',
+  '12-05': 'วันพ่อแห่งชาติ',
+  '12-10': 'วันรัฐธรรมนูญ',
+  '12-31': 'วันสิ้นปี',
+};
+
+const YEARLY_THAI_HOLIDAYS: Record<string, string> = {
+  // 2024 (2567)
+  '2024-02-24': 'วันมาฆบูชา',
+  '2024-02-26': 'วันชดเชยวันมาฆบูชา',
+  '2024-04-08': 'วันชดเชยวันจักรี',
+  '2024-04-16': 'วันชดเชยวันสงกรานต์',
+  '2024-05-06': 'วันชดเชยวันฉัตรมงคล',
+  '2024-05-22': 'วันวิสาขบูชา',
+  '2024-07-20': 'วันอาสาฬหบูชา',
+  '2024-07-21': 'วันเข้าพรรษา',
+  '2024-07-22': 'วันชดเชยวันอาสาฬหบูชา',
+  '2024-07-29': 'วันชดเชยวันเฉลิมฯ ร.10',
+  '2024-10-14': 'วันชดเชยวันนวมินทรมหาราช',
+  // 2025 (2568)
+  '2025-02-12': 'วันมาฆบูชา',
+  '2025-04-07': 'วันชดเชยวันจักรี',
+  '2025-04-16': 'วันชดเชยวันสงกรานต์',
+  '2025-05-05': 'วันชดเชยวันฉัตรมงคล',
+  '2025-05-11': 'วันวิสาขบูชา',
+  '2025-05-12': 'วันชดเชยวันวิสาขบูชา',
+  '2025-07-10': 'วันอาสาฬหบูชา',
+  '2025-07-11': 'วันเข้าพรรษา',
+  // 2026 (2569)
+  '2026-01-02': 'วันหยุดพิเศษปีใหม่',
+  '2026-03-03': 'วันมาฆบูชา',
+  '2026-05-31': 'วันวิสาขบูชา',
+  '2026-06-01': 'วันชดเชยวันวิสาขบูชา',
+  '2026-07-29': 'วันอาสาฬหบูชา',
+  '2026-07-30': 'วันเข้าพรรษา',
+  '2026-12-07': 'วันชดเชยวันพ่อแห่งชาติ',
+  // 2027 (2570)
+  '2027-02-21': 'วันมาฆบูชา',
+  '2027-02-22': 'วันชดเชยวันมาฆบูชา',
+  '2027-05-20': 'วันวิสาขบูชา',
+  '2027-07-18': 'วันอาสาฬหบูชา',
+  '2027-07-19': 'วันเข้าพรรษา',
+  '2027-07-20': 'วันชดเชยวันอาสาฬหบูชา',
+  '2027-10-25': 'วันชดเชยวันปิยมหาราช',
+  '2027-12-06': 'วันชดเชยวันพ่อแห่งชาติ',
+  // 2028 (2571)
+  '2028-02-10': 'วันมาฆบูชา',
+  '2028-05-08': 'วันวิสาขบูชา',
+  '2028-07-06': 'วันอาสาฬหบูชา',
+  '2028-07-07': 'วันเข้าพรรษา',
+};
+
+export function getThaiPublicHoliday(dateKey: string): string | null {
+  const clean = dateKey.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  if (YEARLY_THAI_HOLIDAYS[clean]) return YEARLY_THAI_HOLIDAYS[clean];
+  const mmdd = clean.slice(5, 10);
+  return FIXED_THAI_HOLIDAYS[mmdd] ?? null;
+}
+
+export function isWeekendOrHoliday(dateKey: string): {
+  isWeekend: boolean;
+  isSaturday: boolean;
+  isSunday: boolean;
+  holidayName: string | null;
+} {
+  const clean = dateKey.slice(0, 10);
+  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return { isWeekend: false, isSaturday: false, isSunday: false, holidayName: null };
+  }
+  const d = new Date(
+    Number.parseInt(match[1], 10),
+    Number.parseInt(match[2], 10) - 1,
+    Number.parseInt(match[3], 10)
+  );
+  const day = d.getDay();
+  const isSunday = day === 0;
+  const isSaturday = day === 6;
+  return {
+    isWeekend: isSunday || isSaturday,
+    isSaturday,
+    isSunday,
+    holidayName: getThaiPublicHoliday(clean),
+  };
+}
+
+function parseTimeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map((n) => Number.parseInt(n, 10));
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+/**
+ * Checks if a given start/end ISO datetime falls outside configured working hours
+ * or falls on a weekend / Thai public holiday.
+ */
+export function isOutsideWorkingHours(
+  startIso: string,
+  endIso: string,
+  workingHoursStart = '08:00',
+  workingHoursEnd = '16:30'
+): { isOutside: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  if (!startIso || !endIso) return { isOutside: false, reasons };
+
+  const startKey = startIso.slice(0, 10);
+  const endKey = endIso.slice(0, 10);
+  const startTime = startIso.slice(11, 16);
+  const endTime = endIso.slice(11, 16);
+
+  const startCheck = isWeekendOrHoliday(startKey);
+  const endCheck = startKey === endKey ? startCheck : isWeekendOrHoliday(endKey);
+
+  if (startCheck.holidayName) {
+    reasons.push(`วันหยุดนักขัตฤกษ์ (${startCheck.holidayName})`);
+  } else if (endCheck.holidayName && endKey !== startKey) {
+    reasons.push(`วันหยุดนักขัตฤกษ์ (${endCheck.holidayName})`);
+  }
+
+  if (startCheck.isWeekend || endCheck.isWeekend) {
+    reasons.push('วันเสาร์-อาทิตย์');
+  }
+
+  const workStartMin = parseTimeToMinutes(workingHoursStart);
+  const workEndMin = parseTimeToMinutes(workingHoursEnd);
+  const sMin = parseTimeToMinutes(startTime);
+  const eMin = parseTimeToMinutes(endTime);
+
+  if (sMin < workStartMin || eMin > workEndMin || sMin > workEndMin || eMin < workStartMin) {
+    reasons.push(`นอกช่วงเวลาทำการ (${workingHoursStart} – ${workingHoursEnd} น.)`);
+  }
+
+  return { isOutside: reasons.length > 0, reasons };
+}
+
+export function validateSchoolEmail(email: string): boolean {
+  const trimmed = email.trim().toLowerCase();
+  return /^[^\s@]+@srinan\.ac\.th$/.test(trimmed);
+}
+
+export function resolveAccountByEmail(
+  email: string,
+  accounts: AuthorizedAccount[]
+): AuthorizedAccount | null {
+  const normalized = email.trim().toLowerCase();
+  return accounts.find((acc) => acc.email.trim().toLowerCase() === normalized) ?? null;
+}
+
+/**
+ * Normalizes a StudioRequest into an array of one or more TimeSlots.
+ */
+export function getStudioSlots(req: StudioRequest): TimeSlot[] {
+  if (req.timeSlots && req.timeSlots.length > 0) {
+    return req.timeSlots;
+  }
+  return [{ startDateTime: req.startDateTime, endDateTime: req.endDateTime }];
+}
+
+/**
+ * Calculates inclusive or fractional borrowing duration in days (minimum 1 day when valid).
+ * Returns 0 if dates are invalid or returnDateTime <= borrowDateTime.
+ */
+export function calculateDurationDays(borrowDateTime: string, returnDateTime: string): number {
+  if (!borrowDateTime || !returnDateTime) return 0;
+  const start = new Date(borrowDateTime);
+  const end = new Date(returnDateTime);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
+  const diffMs = end.getTime() - start.getTime();
+  if (diffMs <= 0) return 0;
+  const dayMs = 24 * 60 * 60 * 1000;
+  return Math.max(1, Math.ceil(diffMs / dayMs));
+}
+
+/**
+ * Checks whether a proposed studio booking slot overlaps with any APPROVED studio booking
+ * (including multi-slot studio requests).
+ * Adjacent bookings (e.g. 09:00-11:00 and 11:00-13:00) do NOT conflict.
+ */
+export function findStudioConflict(
+  requests: ServiceRequest[],
+  startDateTime: string,
+  endDateTime: string,
+  excludeRequestId?: string
+): StudioRequest | null {
+  if (!startDateTime || !endDateTime) return null;
+  const startMs = new Date(startDateTime).getTime();
+  const endMs = new Date(endDateTime).getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) return null;
+
+  for (const req of requests) {
+    if (req.type !== 'studio') continue;
+    if (req.status !== 'approved') continue;
+    if (excludeRequestId && req.id === excludeRequestId) continue;
+
+    const slots = getStudioSlots(req);
+    for (const slot of slots) {
+      const existingStart = new Date(slot.startDateTime).getTime();
+      const existingEnd = new Date(slot.endDateTime).getTime();
+      if (startMs < existingEnd && endMs > existingStart) {
+        return req;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Checks multiple proposed studio slots against approved bookings and against each other.
+ */
+export function findMultiSlotStudioConflicts(
+  requests: ServiceRequest[],
+  slots: TimeSlot[],
+  excludeRequestId?: string
+): { slotIndex: number; message: string; conflictRequest?: StudioRequest } | null {
+  for (let i = 0; i < slots.length; i += 1) {
+    const slot = slots[i];
+    const sMs = new Date(slot.startDateTime).getTime();
+    const eMs = new Date(slot.endDateTime).getTime();
+    if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) {
+      return {
+        slotIndex: i,
+        message: `ช่วงเวลาที่ ${i + 1}: วัน-เวลาสิ้นสุดต้องอยู่หลังวัน-เวลาเริ่มต้น`,
+      };
+    }
+
+    // Check internal overlap between slots in the same form
+    for (let j = 0; j < i; j += 1) {
+      const prevStart = new Date(slots[j].startDateTime).getTime();
+      const prevEnd = new Date(slots[j].endDateTime).getTime();
+      if (sMs < prevEnd && eMs > prevStart) {
+        return {
+          slotIndex: i,
+          message: `ช่วงเวลาที่ ${i + 1} ซ้อนทับกับช่วงเวลาที่ ${j + 1} ในคำร้องเดียวกัน`,
+        };
+      }
+    }
+
+    // Check against approved requests
+    const conflict = findStudioConflict(
+      requests,
+      slot.startDateTime,
+      slot.endDateTime,
+      excludeRequestId
+    );
+    if (conflict) {
+      return {
+        slotIndex: i,
+        conflictRequest: conflict,
+        message: `ช่วงเวลาที่ ${i + 1} ซ้อนทับกับคิวอนุมัติแล้ว (${conflict.docNumber}: ${conflict.activityName})`,
+      };
+    }
+  }
+  return null;
+}
+
+export interface EquipmentValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+/**
+ * Validates requested equipment rows against current inventory availability,
+ * aggregating quantities when the same equipment is added across multiple lines.
+ */
+export function validateEquipmentSelection(
+  lines: Array<{ equipmentId: string; quantity: number }>,
+  inventory: EquipmentItem[]
+): EquipmentValidationResult {
+  if (lines.length === 0) {
+    return { valid: false, error: 'กรุณาเลือกรายการอุปกรณ์อย่างน้อย 1 รายการ' };
+  }
+
+  const requestedTotals = new Map<string, number>();
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line.equipmentId) {
+      return { valid: false, error: `กรุณาเลือกอุปกรณ์ในแถวที่ ${i + 1}` };
+    }
+    if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
+      return { valid: false, error: `จำนวนที่ยืมในแถวที่ ${i + 1} ต้องมากกว่า 0` };
+    }
+    requestedTotals.set(
+      line.equipmentId,
+      (requestedTotals.get(line.equipmentId) ?? 0) + line.quantity
+    );
+  }
+
+  for (const [equipmentId, totalNeeded] of requestedTotals.entries()) {
+    const item = inventory.find((eq) => eq.id === equipmentId);
+    if (!item) {
+      return { valid: false, error: 'ไม่พบข้อมูลอุปกรณ์ที่เลือกในคลัง' };
+    }
+    if (item.status !== 'active') {
+      return { valid: false, error: `อุปกรณ์ "${item.name}" อยู่ระหว่างซ่อมบำรุง` };
+    }
+    if (totalNeeded > item.availableQty) {
+      return {
+        valid: false,
+        error: `อุปกรณ์ "${item.name}" มีคงเหลือ ${item.availableQty} ${item.unit} (ขอเบิกทั้งหมด ${totalNeeded} ${item.unit})`,
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Deducts approved equipment quantities from inventory safely.
+ */
+export function applyStockDeduction(
+  inventory: EquipmentItem[],
+  lines: RequestedEquipmentLine[]
+): EquipmentItem[] {
+  const deductMap = new Map<string, number>();
+  for (const line of lines) {
+    deductMap.set(line.equipmentId, (deductMap.get(line.equipmentId) ?? 0) + line.quantity);
+  }
+
+  return inventory.map((item) => {
+    const qty = deductMap.get(item.id);
+    if (!qty) return item;
+    return {
+      ...item,
+      availableQty: Math.max(0, item.availableQty - qty),
+    };
+  });
+}
+
+/**
+ * Restores returned equipment quantities into inventory without exceeding totalQty.
+ */
+export function applyStockRestore(
+  inventory: EquipmentItem[],
+  lines: RequestedEquipmentLine[]
+): EquipmentItem[] {
+  const restoreMap = new Map<string, number>();
+  for (const line of lines) {
+    restoreMap.set(line.equipmentId, (restoreMap.get(line.equipmentId) ?? 0) + line.quantity);
+  }
+
+  return inventory.map((item) => {
+    const qty = restoreMap.get(item.id);
+    if (!qty) return item;
+    return {
+      ...item,
+      availableQty: Math.min(item.totalQty, item.availableQty + qty),
+    };
+  });
+}
+
+/**
+ * Generates official document number e.g. ศน.ศส.01-69/001 or ศน.ศส.02-70/001
+ */
+export function generateDocNumber(
+  type: RequestType,
+  existingRequests: ServiceRequest[],
+  academicYear?: string,
+  referenceDate: Date = new Date()
+): string {
+  const prefix = type === 'equipment' ? 'ศน.ศส.01' : 'ศน.ศส.02';
+  const thaiYearFull =
+    academicYear && /^\d{4}$/.test(academicYear)
+      ? Number.parseInt(academicYear, 10)
+      : referenceDate.getFullYear() + 543;
+  const thaiYearShort = String(thaiYearFull % 100).padStart(2, '0');
+  const fullPrefix = `${prefix}-${thaiYearShort}/`;
+
+  let maxSeq = 0;
+  for (const req of existingRequests) {
+    if (req.docNumber.startsWith(fullPrefix)) {
+      const seqPart = Number.parseInt(req.docNumber.slice(fullPrefix.length), 10);
+      if (!Number.isNaN(seqPart) && seqPart > maxSeq) {
+        maxSeq = seqPart;
+      }
+    }
+  }
+
+  return `${fullPrefix}${String(maxSeq + 1).padStart(3, '0')}`;
+}
+
+export function isEquipmentOverdue(req: EquipmentRequest, now: Date = new Date()): boolean {
+  if (req.status !== 'borrowed' && req.status !== 'return_pending_staff') return false;
+  const due = new Date(req.returnDateTime);
+  if (Number.isNaN(due.getTime())) return false;
+  return due.getTime() < now.getTime();
+}
+
+/**
+ * Returns true once a request has received preliminary staff approval (forwarded)
+ * or final approval / active loan / returned status.
+ */
+export function hasPreliminaryApproval(req: ServiceRequest): boolean {
+  if (req.staffReview?.decision === 'forwarded') return true;
+  return (
+    req.status === 'pending_head' ||
+    req.status === 'approved' ||
+    req.status === 'borrowed' ||
+    req.status === 'return_pending_staff' ||
+    req.status === 'return_pending_head' ||
+    req.status === 'returned'
+  );
+}
+
+/**
+ * Edit permission rule:
+ * - Admin: full edit access
+ * - Head: can edit while pending review/approval (before final approval)
+ * - Staff: can edit ONLY before preliminary approval (status === 'pending_staff')
+ * - User: can edit their own request ONLY before preliminary approval (status === 'pending_staff')
+ */
+export function canEditRequest(
+  req: ServiceRequest,
+  role: UserRole,
+  currentUserEmail: string
+): boolean {
+  if (role === 'admin') return true;
+  if (role === 'head') {
+    return req.status === 'pending_staff' || req.status === 'pending_head';
+  }
+  const hasPreApproval = hasPreliminaryApproval(req);
+  if (hasPreApproval || req.status !== 'pending_staff') return false;
+  if (role === 'staff') return true;
+  if (role === 'user') {
+    const clean = currentUserEmail.trim().toLowerCase();
+    return Boolean(clean) && req.createdByEmail.trim().toLowerCase() === clean;
+  }
+  return false;
+}
+
+/**
+ * Delete permission rule:
+ * - Admin: full delete access
+ * - Head: can delete while not yet finalized
+ * - Staff: can delete ONLY if no preliminary approval yet (status === 'pending_staff')
+ * - User: can delete their own request ONLY if no preliminary approval yet (status === 'pending_staff')
+ */
+export function canDeleteRequest(
+  req: ServiceRequest,
+  role: UserRole,
+  currentUserEmail: string
+): boolean {
+  if (role === 'admin') return true;
+  if (role === 'head') {
+    return req.status === 'pending_staff' || req.status === 'pending_head';
+  }
+  const hasPreApproval = hasPreliminaryApproval(req);
+  if (hasPreApproval || req.status !== 'pending_staff') return false;
+  if (role === 'staff') return true;
+  if (role === 'user') {
+    const clean = currentUserEmail.trim().toLowerCase();
+    return Boolean(clean) && req.createdByEmail.trim().toLowerCase() === clean;
+  }
+  return false;
+}
+
+/**
+ * Returns true when a request is finished/closed or its scheduled time has already passed.
+ * Used to subtly dim completed/past items across tables and request lists.
+ */
+export function isRequestCompletedOrPast(req: ServiceRequest, now: Date = new Date()): boolean {
+  if (req.status === 'returned' || req.status === 'rejected') return true;
+  if (req.type === 'studio' && req.status === 'approved') {
+    const slots = getStudioSlots(req);
+    const latestEndMs = slots.reduce((maxMs, slot) => {
+      const endMs = new Date(slot.endDateTime).getTime();
+      return Number.isNaN(endMs) ? maxMs : Math.max(maxMs, endMs);
+    }, 0);
+    if (latestEndMs > 0 && latestEndMs < now.getTime()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Groups non-rejected equipment requests across every YYYY-MM-DD date from borrowDateTime to returnDateTime.
+ */
+export function getEquipmentLoansByDate(
+  requests: ServiceRequest[]
+): Map<string, EquipmentRequest[]> {
+  const map = new Map<string, EquipmentRequest[]>();
+  for (const req of requests) {
+    if (req.type !== 'equipment') continue;
+    if (req.status === 'rejected') continue;
+    const startKey = req.borrowDateTime.slice(0, 10);
+    const endKey = req.returnDateTime.slice(0, 10);
+    const sMatch = startKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const eMatch = endKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!sMatch || !eMatch) continue;
+
+    const cursor = new Date(
+      Number.parseInt(sMatch[1], 10),
+      Number.parseInt(sMatch[2], 10) - 1,
+      Number.parseInt(sMatch[3], 10)
+    );
+    const endDate = new Date(
+      Number.parseInt(eMatch[1], 10),
+      Number.parseInt(eMatch[2], 10) - 1,
+      Number.parseInt(eMatch[3], 10)
+    );
+
+    let safetyDays = 0;
+    while (cursor.getTime() <= endDate.getTime() && safetyDays < 60) {
+      const key = toDateKey(cursor);
+      const list = map.get(key) ?? [];
+      list.push(req);
+      map.set(key, list);
+      cursor.setDate(cursor.getDate() + 1);
+      safetyDays += 1;
+    }
+  }
+
+  for (const list of map.values()) {
+    list.sort((a, b) => a.borrowDateTime.localeCompare(b.borrowDateTime));
+  }
+  return map;
+}
+
+export function isStaffOrHigher(role: UserRole): boolean {
+  return role === 'staff' || role === 'head' || role === 'admin';
+}
+
+export function getAllowedTabsForRole(role: UserRole): NavTab[] {
+  switch (role) {
+    case 'user':
+      return ['dashboard', 'form-01', 'form-02', 'requests'];
+    case 'staff':
+      return ['dashboard', 'form-01', 'form-02', 'requests', 'inventory', 'analytics'];
+    case 'head':
+      return ['dashboard', 'form-01', 'form-02', 'requests', 'inventory', 'analytics'];
+    case 'admin':
+      return ['dashboard', 'form-01', 'form-02', 'requests', 'inventory', 'analytics', 'settings'];
+  }
+}
+
+export function getStatusLabel(status: RequestStatus): string {
+  switch (status) {
+    case 'pending_staff':
+      return 'รอเจ้าหน้าที่ตรวจสอบ';
+    case 'pending_head':
+      return 'รอหัวหน้างานฯ อนุมัติ';
+    case 'borrowed':
+      return 'กำลังยืมใช้งาน';
+    case 'return_pending_staff':
+      return 'แจ้งคืนแล้ว (รอตรวจรับ)';
+    case 'return_pending_head':
+      return 'ตรวจรับแล้ว (รอลงนามรับทราบ)';
+    case 'returned':
+      return 'คืนอุปกรณ์เรียบร้อย';
+    case 'approved':
+      return 'อนุมัติใช้งานแล้ว';
+    case 'rejected':
+      return 'ไม่อนุญาต';
+  }
+}
+
+export function getHeadUnitLabel(unit: HeadUnit): string {
+  return unit === 'media_head' ? 'หัวหน้างานศูนย์พัฒนาสื่อฯ' : 'หัวหน้างานโสตทัศนศึกษา';
+}
+
+export function getRoleLabel(role: UserRole): string {
+  switch (role) {
+    case 'user':
+      return 'ผู้ใช้งานทั่วไป (ครู/นักเรียน)';
+    case 'staff':
+      return 'เจ้าหน้าที่สื่อและโสตฯ (Staff)';
+    case 'head':
+      return 'หัวหน้างานฯ (Head)';
+    case 'admin':
+      return 'ผู้ดูแลระบบ (Admin)';
+  }
+}
+
+function parseLocalDateParts(isoStr: string): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+} | null {
+  if (!isoStr) return null;
+  const match = isoStr.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (match) {
+    return {
+      year: Number.parseInt(match[1], 10),
+      month: Number.parseInt(match[2], 10),
+      day: Number.parseInt(match[3], 10),
+      hour: match[4] ? Number.parseInt(match[4], 10) : 0,
+      minute: match[5] ? Number.parseInt(match[5], 10) : 0,
+    };
+  }
+  const date = new Date(isoStr);
+  if (Number.isNaN(date.getTime())) return null;
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    hour: date.getHours(),
+    minute: date.getMinutes(),
+  };
+}
+
+/**
+ * Formats date strictly in Thailand DD/MM/YYYY Buddhist Era format (วว/ดด/ปปปป)
+ */
+export function formatThaiDate(isoStr: string): string {
+  const p = parseLocalDateParts(isoStr);
+  if (!p) return isoStr || '-';
+  const dd = String(p.day).padStart(2, '0');
+  const mm = String(p.month).padStart(2, '0');
+  const yyyy = p.year + 543;
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+export function formatThaiDateFull(isoStr: string): string {
+  return formatThaiDate(isoStr);
+}
+
+/**
+ * Formats date & 24-hour time in Thailand format: วว/ดด/ปปปป HH:mm น.
+ */
+export function formatThaiDateTime(isoStr: string): string {
+  const p = parseLocalDateParts(isoStr);
+  if (!p) return isoStr || '-';
+  const hh = String(p.hour).padStart(2, '0');
+  const mi = String(p.minute).padStart(2, '0');
+  return `${formatThaiDate(isoStr)} ${hh}:${mi} น.`;
+}
+
+/**
+ * Formats 24-hour time range: HH:mm – HH:mm น.
+ */
+export function formatTimeRange(startIso: string, endIso: string): string {
+  const s = parseLocalDateParts(startIso);
+  const e = parseLocalDateParts(endIso);
+  if (!s || !e) return '-';
+  const fmt = (p: { hour: number; minute: number }) =>
+    `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  return `${fmt(s)} – ${fmt(e)} น.`;
+}
+
+/**
+ * Converts Thailand DD/MM/YYYY (BE) string to ISO YYYY-MM-DD string. Returns null if invalid.
+ */
+export function parseThaiDateToIso(thaiDate: string): string | null {
+  const trimmed = thaiDate.trim();
+  const match = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!match) return null;
+  const day = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const yearBE = Number.parseInt(match[3], 10);
+  const yearAD = yearBE >= 2400 ? yearBE - 543 : yearBE;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || yearAD < 1900 || yearAD > 2200) {
+    return null;
+  }
+  const testDate = new Date(yearAD, month - 1, day);
+  if (
+    testDate.getFullYear() !== yearAD ||
+    testDate.getMonth() !== month - 1 ||
+    testDate.getDate() !== day
+  ) {
+    return null;
+  }
+  return `${yearAD}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function toDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  totalItems: number;
+  totalPages: number;
+  currentPage: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+export function paginateItems<T>(
+  allItems: T[],
+  page: number,
+  pageSize: number
+): PaginatedResult<T> {
+  const safeSize = Math.max(1, pageSize);
+  const totalItems = allItems.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / safeSize));
+  const currentPage = Math.min(Math.max(1, page), totalPages);
+  const start = (currentPage - 1) * safeSize;
+  const items = allItems.slice(start, start + safeSize);
+  return {
+    items,
+    totalItems,
+    totalPages,
+    currentPage,
+    startIndex: totalItems === 0 ? 0 : start + 1,
+    endIndex: Math.min(start + safeSize, totalItems),
+  };
+}
+
+export function validateAcademicYear(year: string): boolean {
+  const trimmed = year.trim();
+  if (!/^\d{4}$/.test(trimmed)) return false;
+  const num = Number.parseInt(trimmed, 10);
+  return num >= 2550 && num <= 2650;
+}
+
+export interface ImportantAlertItem {
+  id: string;
+  severity: 'danger' | 'warning' | 'success' | 'info';
+  title: string;
+  detail: string;
+  docNumber?: string;
+  dismissible: boolean;
+}
+
+/**
+ * Builds account-scoped alerts for the current user's own requests (and role-assigned queue for staff/head/admin).
+ * Overdue alerts have `dismissible: false` so they cannot be hidden until returned.
+ */
+export function buildImportantAlerts(
+  requests: ServiceRequest[],
+  role: UserRole,
+  now: Date = new Date(),
+  currentUserEmail = '',
+  headUnit: HeadUnit = 'media_head'
+): ImportantAlertItem[] {
+  const alerts: ImportantAlertItem[] = [];
+  const cleanEmail = currentUserEmail.trim().toLowerCase();
+
+  // Strictly match requests belonging to the logged-in account
+  const ownRequests = cleanEmail
+    ? requests.filter((r) => r.createdByEmail.trim().toLowerCase() === cleanEmail)
+    : [];
+
+  // 1. Overdue equipment returns (non-dismissible!)
+  // Users see only their own overdue loans; staff/head/admin see their own + overdue loans requiring follow-up
+  const overdueSource = role === 'user' ? ownRequests : requests;
+  const overdueList = overdueSource.filter(
+    (r): r is EquipmentRequest => r.type === 'equipment' && isEquipmentOverdue(r, now)
+  );
+  for (const ov of overdueList.slice(0, 3)) {
+    alerts.push({
+      id: `overdue-${ov.id}`,
+      severity: 'danger',
+      title: `เกินกำหนดคืนอุปกรณ์ (${ov.docNumber})`,
+      detail: `${ov.requester.fullName} · กำหนดคืน ${formatThaiDateTime(ov.returnDateTime)}`,
+      docNumber: ov.docNumber,
+      dismissible: false,
+    });
+  }
+
+  // 2. Own rejected requests (dismissible)
+  const rejectedOwn = [...ownRequests]
+    .filter((r) => r.status === 'rejected')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const rej of rejectedOwn.slice(0, 2)) {
+    const reason = rej.headApproval?.comment || rej.staffReview?.note || 'กรุณาตรวจสอบรายละเอียด';
+    alerts.push({
+      id: `rejected-${rej.id}`,
+      severity: 'warning',
+      title:
+        rej.type === 'studio'
+          ? `คำร้องขอใช้ห้องสตูดิโอไม่ได้รับอนุมัติ (${rej.docNumber})`
+          : `คำร้องยืมอุปกรณ์ไม่ได้รับอนุมัติ (${rej.docNumber})`,
+      detail: `เหตุผล: ${reason}`,
+      docNumber: rej.docNumber,
+      dismissible: true,
+    });
+  }
+
+  // 3. Own recently approved studio / equipment requests (non-past, dismissible)
+  const approvedOwn = [...ownRequests]
+    .filter(
+      (r) =>
+        (r.status === 'approved' || r.status === 'borrowed') &&
+        !isRequestCompletedOrPast(r, now) &&
+        !(r.type === 'equipment' && isEquipmentOverdue(r, now))
+    )
+    .sort((a, b) => {
+      const aTime = a.headApproval?.approvedAt || a.createdAt;
+      const bTime = b.headApproval?.approvedAt || b.createdAt;
+      return bTime.localeCompare(aTime);
+    });
+  for (const latest of approvedOwn.slice(0, 2)) {
+    alerts.push({
+      id: `approved-${latest.id}`,
+      severity: 'success',
+      title:
+        latest.type === 'studio'
+          ? `อนุมัติใช้ห้องสตูดิโอแล้ว (${latest.docNumber})`
+          : `อนุมัติยืมอุปกรณ์แล้ว (${latest.docNumber})`,
+      detail:
+        latest.type === 'studio'
+          ? `${latest.activityName} (${formatThaiDate(latest.startDateTime)} ${formatTimeRange(latest.startDateTime, latest.endDateTime)})`
+          : `${latest.purpose} · กำหนดคืน ${formatThaiDateTime(latest.returnDateTime)}`,
+      docNumber: latest.docNumber,
+      dismissible: true,
+    });
+  }
+
+  // 4. Role-specific pending action count notice (dismissible)
+  if (role === 'staff' || role === 'head' || role === 'admin') {
+    const waitingCount = requests.filter((r) => {
+      if (role === 'staff') {
+        return r.status === 'pending_staff' || r.status === 'return_pending_staff';
+      }
+      if (role === 'head') {
+        const assignedUnit: HeadUnit =
+          r.staffReview?.assignedHeadUnit || (r.type === 'studio' ? 'media_head' : 'av_head');
+        return (
+          (r.status === 'pending_head' || r.status === 'return_pending_head') &&
+          assignedUnit === headUnit
+        );
+      }
+      return (
+        r.status === 'pending_staff' ||
+        r.status === 'pending_head' ||
+        r.status === 'return_pending_staff' ||
+        r.status === 'return_pending_head'
+      );
+    }).length;
+    if (waitingCount > 0) {
+      alerts.push({
+        id: `role-pending-${role}-${headUnit}-${waitingCount}`,
+        severity: 'info',
+        title: `มีคำร้องรอการดำเนินการของคุณ ${waitingCount} รายการ`,
+        detail: 'กรุณาตรวจสอบหรือพิจารณาอนุมัติในเมนูจัดการคำร้อง',
+        dismissible: true,
+      });
+    }
+  }
+
+  return alerts;
+}
+
+export interface EquipmentBorrowerRecord {
+  requestId: string;
+  docNumber: string;
+  borrowerName: string;
+  departmentOrGrade: string;
+  phone: string;
+  quantity: number;
+  borrowDateTime: string;
+  returnDateTime: string;
+  status: RequestStatus;
+  overdue: boolean;
+}
+
+export function getCurrentEquipmentBorrowers(
+  equipmentId: string,
+  requests: ServiceRequest[],
+  now: Date = new Date()
+): EquipmentBorrowerRecord[] {
+  const activeStatuses: RequestStatus[] = [
+    'borrowed',
+    'return_pending_staff',
+    'return_pending_head',
+  ];
+  const records: EquipmentBorrowerRecord[] = [];
+  for (const req of requests) {
+    if (req.type !== 'equipment') continue;
+    if (!activeStatuses.includes(req.status)) continue;
+    const qty = req.items
+      .filter((line) => line.equipmentId === equipmentId)
+      .reduce((sum, line) => sum + line.quantity, 0);
+    if (qty <= 0) continue;
+    records.push({
+      requestId: req.id,
+      docNumber: req.docNumber,
+      borrowerName: req.requester.fullName,
+      departmentOrGrade:
+        req.requester.type === 'teacher'
+          ? req.requester.department || 'ครู/บุคลากร'
+          : `นักเรียน ${req.requester.grade || '-'}`,
+      phone: req.requester.phone,
+      quantity: qty,
+      borrowDateTime: req.borrowDateTime,
+      returnDateTime: req.returnDateTime,
+      status: req.status,
+      overdue: isEquipmentOverdue(req, now),
+    });
+  }
+  return records;
+}
+
+export function getEquipmentBorrowHistory(
+  equipmentId: string,
+  requests: ServiceRequest[],
+  now: Date = new Date()
+): EquipmentBorrowerRecord[] {
+  const records: EquipmentBorrowerRecord[] = [];
+  for (const req of requests) {
+    if (req.type !== 'equipment') continue;
+    const qty = req.items
+      .filter((line) => line.equipmentId === equipmentId)
+      .reduce((sum, line) => sum + line.quantity, 0);
+    if (qty <= 0) continue;
+    records.push({
+      requestId: req.id,
+      docNumber: req.docNumber,
+      borrowerName: req.requester.fullName,
+      departmentOrGrade:
+        req.requester.type === 'teacher'
+          ? req.requester.department || 'ครู/บุคลากร'
+          : `นักเรียน ${req.requester.grade || '-'}`,
+      phone: req.requester.phone,
+      quantity: qty,
+      borrowDateTime: req.borrowDateTime,
+      returnDateTime: req.returnDateTime,
+      status: req.status,
+      overdue: isEquipmentOverdue(req, now),
+    });
+  }
+  return records.sort((a, b) => b.borrowDateTime.localeCompare(a.borrowDateTime));
+}
+
+export interface StudioCurrentStatus {
+  inUseNow: boolean;
+  activeBooking: StudioRequest | null;
+  activeSlot: TimeSlot | null;
+  upcomingToday: Array<{ request: StudioRequest; slot: TimeSlot }>;
+}
+
+export function getStudioLiveStatus(
+  requests: ServiceRequest[],
+  now: Date = new Date()
+): StudioCurrentStatus {
+  const nowMs = now.getTime();
+  const todayKey = toDateKey(now);
+  let activeBooking: StudioRequest | null = null;
+  let activeSlot: TimeSlot | null = null;
+  const upcomingToday: Array<{ request: StudioRequest; slot: TimeSlot }> = [];
+
+  for (const req of requests) {
+    if (req.type !== 'studio' || req.status !== 'approved') continue;
+    for (const slot of getStudioSlots(req)) {
+      const sMs = new Date(slot.startDateTime).getTime();
+      const eMs = new Date(slot.endDateTime).getTime();
+      if (nowMs >= sMs && nowMs < eMs) {
+        activeBooking = req;
+        activeSlot = slot;
+      } else if (slot.startDateTime.slice(0, 10) === todayKey && sMs > nowMs) {
+        upcomingToday.push({ request: req, slot });
+      }
+    }
+  }
+
+  upcomingToday.sort((a, b) => a.slot.startDateTime.localeCompare(b.slot.startDateTime));
+
+  return {
+    inUseNow: Boolean(activeBooking),
+    activeBooking,
+    activeSlot,
+    upcomingToday,
+  };
+}
+
+export interface DashboardMetrics {
+  pendingCount: number;
+  borrowedItemUnits: number;
+  borrowedRequestCount: number;
+  overdueCount: number;
+  todayStudioCount: number;
+}
+
+export function computeDashboardMetrics(
+  requests: ServiceRequest[],
+  now: Date = new Date()
+): DashboardMetrics {
+  const todayKey = toDateKey(now);
+  let pendingCount = 0;
+  let borrowedItemUnits = 0;
+  let borrowedRequestCount = 0;
+  let overdueCount = 0;
+  let todayStudioCount = 0;
+
+  for (const req of requests) {
+    if (
+      req.status === 'pending_staff' ||
+      req.status === 'pending_head' ||
+      req.status === 'return_pending_staff' ||
+      req.status === 'return_pending_head'
+    ) {
+      pendingCount += 1;
+    }
+
+    if (req.type === 'equipment') {
+      if (
+        req.status === 'borrowed' ||
+        req.status === 'return_pending_staff' ||
+        req.status === 'return_pending_head'
+      ) {
+        borrowedRequestCount += 1;
+        borrowedItemUnits += req.items.reduce((sum, item) => sum + item.quantity, 0);
+      }
+      if (isEquipmentOverdue(req, now)) {
+        overdueCount += 1;
+      }
+    } else if (req.type === 'studio' && req.status === 'approved') {
+      const hasTodaySlot = getStudioSlots(req).some(
+        (slot) => slot.startDateTime.slice(0, 10) === todayKey
+      );
+      if (hasTodaySlot) {
+        todayStudioCount += 1;
+      }
+    }
+  }
+
+  return {
+    pendingCount,
+    borrowedItemUnits,
+    borrowedRequestCount,
+    overdueCount,
+    todayStudioCount,
+  };
+}
+
+export const BOOTSTRAP_ADMIN_EMAIL = 'alongkot.sut@gmail.com';
+
+/**
+ * Recursively strips `undefined` properties because Cloud Firestore rejects undefined values.
+ */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const cleaned: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (val !== undefined) {
+        cleaned[key] = stripUndefined(val);
+      }
+    }
+    return cleaned as T;
+  }
+  return value;
+}
+
+/**
+ * Checks whether a Google-authenticated email is permitted to enter the school system.
+ * Permits any @srinan.ac.th email, any email explicitly added to authorizedAccounts,
+ * or the initial project owner admin email.
+ */
+export function isEmailAllowedForLogin(
+  email: string | null | undefined,
+  authorizedAccounts: AuthorizedAccount[]
+): boolean {
+  const clean = (email ?? '').trim().toLowerCase();
+  if (!clean) return false;
+  if (validateSchoolEmail(clean)) return true;
+  if (clean === BOOTSTRAP_ADMIN_EMAIL) return true;
+  return authorizedAccounts.some((acc) => acc.email.trim().toLowerCase() === clean);
+}
+
+export function resolveEffectiveRole(
+  email: string | null | undefined,
+  authorizedAccounts: AuthorizedAccount[]
+): { role: UserRole; headUnit?: HeadUnit; account: AuthorizedAccount | null } {
+  const clean = (email ?? '').trim().toLowerCase();
+  const matched =
+    authorizedAccounts.find((acc) => acc.email.trim().toLowerCase() === clean) ?? null;
+  if (matched) {
+    return {
+      role: matched.role,
+      headUnit: matched.headUnit,
+      account: matched,
+    };
+  }
+  if (clean === BOOTSTRAP_ADMIN_EMAIL) {
+    return { role: 'admin', account: null };
+  }
+  return { role: 'user', account: null };
+}
+

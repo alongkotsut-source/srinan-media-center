@@ -1,0 +1,190 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Prompt", "Sarabun", system-ui, sans-serif;
+  --font-sans: "Sarabun", "Prompt", system-ui, sans-serif;
+  --color-rail-950: #151521;
+  --color-rail-900: #1E1E2D;
+  --color-hero-navy: #131540;
+  --color-navy-950: #0D1030;
+  --color-navy-900: #131540;
+  --color-navy-800: #1E2258;
+  --color-navy-700: #293072;
+  --color-sky-600: #009EF7;
+  --color-sky-500: #36B5FF;
+  --color-accent-pink: #F1416C;
+  --color-canvas: #F5F8FA;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #F5F8FA;
+  }
+
+  body {
+    background-color: #F5F8FA;
+    color: #181C32;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Natural, friendly tactile micro-interactions & loading animations */
+button:not(:disabled) {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.975);
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes topProgressSweep {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateX(0%) scaleX(0.65);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(100%) scaleX(0.35);
+    opacity: 0.85;
+  }
+}
+
+.animate-view-enter {
+  animation: fadeSlideUp 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropIn 180ms ease-out both;
+}
+
+.animate-modal-pop {
+  animation: modalPopIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-in {
+  animation: toastSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-top-progress {
+  animation: topProgressSweep 700ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active {
+    transform: none;
+  }
+  .animate-view-enter,
+  .animate-modal-backdrop,
+  .animate-modal-pop,
+  .animate-toast-in,
+  .animate-top-progress {
+    animation: none !important;
+  }
+}
+
+/* Official A4 Document Print Styling */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-family: "Sarabun", sans-serif !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-root {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+  }
+
+  .print-a4-sheet {
+    width: 100% !important;
+    min-height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+  }
+}

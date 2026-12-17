@@ -1,0 +1,1455 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  AlertTriangle,
+  BarChart3,
+  Boxes,
+  CalendarDays,
+  CheckCircle2,
+  ClipboardList,
+  Database,
+  FilePlus2,
+  LayoutDashboard,
+  Loader2,
+  LogIn,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  ShieldCheck,
+  UserCog,
+  Video,
+  X,
+} from 'lucide-react';
+import { auth, buildFirestoreErrorInfo, googleProvider, OperationType, testConnection } from './firebase';
+import {
+  addEquipmentToFirestore,
+  createRequestInFirestore,
+  deleteEquipmentFromFirestore,
+  deleteRequestWithStockRestore,
+  FIRESTORE_PATHS,
+  initializeStarterCatalogInFirestore,
+  isEmailAllowedForLogin,
+  isPermissionError,
+  replaceRequestWithStockSync,
+  resolveEffectiveRole,
+  saveSystemSettingsToFirestore,
+  subscribeEquipment,
+  subscribeRequests,
+  subscribeSystemSettings,
+  syncUserProfileToFirestore,
+  updateEquipmentInFirestore,
+  updateRequestInFirestore,
+  updateRequestWithStockTransaction,
+} from './services/firestoreService';
+import { INITIAL_EQUIPMENT, INITIAL_SETTINGS } from './data/seedData';
+import type {
+  DemoUserProfile,
+  EquipmentItem,
+  EquipmentRequest,
+  HeadUnit,
+  NavTab,
+  ReturnCondition,
+  ServiceRequest,
+  StudioRequest,
+  SystemSettings,
+  UserRole,
+} from './types';
+import {
+  canDeleteRequest,
+  canEditRequest,
+  generateDocNumber,
+  getAllowedTabsForRole,
+} from './utils/workflow';
+import { AnalyticsView } from './components/AnalyticsView';
+import { DashboardView } from './components/DashboardView';
+import { EditRequestModal } from './components/EditRequestModal';
+import { EquipmentFormView } from './components/EquipmentFormView';
+import { InventoryView } from './components/InventoryView';
+import { LandingView } from './components/LandingView';
+import { LoginView } from './components/LoginView';
+import { PrintPreviewModal } from './components/PrintPreviewModal';
+import { RequestsCenterView } from './components/RequestsCenterView';
+import { SchoolCrest } from './components/SchoolCrest';
+import { SettingsView } from './components/SettingsView';
+import { StudioFormView } from './components/StudioFormView';
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  user: 'ผู้ใช้งานทั่วไป (ครู/นักเรียน)',
+  staff: 'เจ้าหน้าที่สื่อและโสตฯ (Staff)',
+  head: 'หัวหน้างานฯ (Head)',
+  admin: 'ผู้ดูแลระบบ (Admin)',
+};
+
+const NAV_ITEMS: Array<{
+  tab: NavTab;
+  label: string;
+  shortRoleLabel?: Partial<Record<UserRole, string>>;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    tab: 'dashboard',
+    label: 'แดชบอร์ดและคิวห้อง',
+    icon: LayoutDashboard,
+  },
+  {
+    tab: 'form-01',
+    label: 'ขอยืมอุปกรณ์ (ศน.ศส.01)',
+    icon: FilePlus2,
+  },
+  {
+    tab: 'form-02',
+    label: 'ขอใช้ห้องสตูดิโอ (ศน.ศส.02)',
+    icon: Video,
+  },
+  {
+    tab: 'requests',
+    label: 'ติดตามและจัดการคำร้อง',
+    shortRoleLabel: {
+      user: 'คำร้องของฉัน',
+      staff: 'ศูนย์ตรวจสอบคำร้อง',
+      head: 'ศูนย์อนุมัติคำร้อง',
+      admin: 'จัดการคำร้องทั้งหมด',
+    },
+    icon: ClipboardList,
+  },
+  {
+    tab: 'inventory',
+    label: 'คลังอุปกรณ์และห้องฯ',
+    icon: Boxes,
+  },
+  {
+    tab: 'analytics',
+    label: 'สถิติและรายงาน',
+    icon: BarChart3,
+  },
+  {
+    tab: 'settings',
+    label: 'ตั้งค่าระบบ',
+    icon: Settings,
+  },
+];
+
+function mergeSystemSettings(partial: Partial<SystemSettings> | null): SystemSettings {
+  if (!partial) return INITIAL_SETTINGS;
+  return {
+    ...INITIAL_SETTINGS,
+    ...partial,
+    academicYears:
+      partial.academicYears && partial.academicYears.length > 0
+        ? partial.academicYears
+        : INITIAL_SETTINGS.academicYears,
+    activeAcademicYear: partial.activeAcademicYear || INITIAL_SETTINGS.activeAcademicYear,
+    workingHoursStart: partial.workingHoursStart || INITIAL_SETTINGS.workingHoursStart,
+    workingHoursEnd: partial.workingHoursEnd || INITIAL_SETTINGS.workingHoursEnd,
+    afterHoursWarningText:
+      partial.afterHoursWarningText || INITIAL_SETTINGS.afterHoursWarningText,
+    authorizedAccounts:
+      partial.authorizedAccounts && partial.authorizedAccounts.length > 0
+        ? partial.authorizedAccounts
+        : INITIAL_SETTINGS.authorizedAccounts,
+  };
+}
+
+function mapFirebaseAuthError(error: unknown): string {
+  const code = (error as { code?: string })?.code ?? '';
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'ยกเลิกการเข้าสู่ระบบด้วย Google กรุณากดปุ่มเข้าสู่ระบบใหม่อีกครั้ง';
+    case 'auth/popup-blocked':
+      return 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป Google Sign-In กรุณาอนุญาตป๊อปอัปแล้วลองใหม่อีกครั้ง';
+    case 'auth/unauthorized-domain':
+      return 'โดเมนปัจจุบันยังไม่ได้เพิ่มใน Authorized domains ของ Firebase Authentication กรุณาเพิ่มโดเมนนี้ใน Firebase Console > Authentication > Settings > Authorized domains';
+    case 'auth/operation-not-allowed':
+      return 'ยังไม่ได้เปิดใช้งาน Google Sign-In ใน Firebase Console > Authentication > Sign-in method';
+    case 'auth/network-request-failed':
+      return 'ไม่สามารถเชื่อมต่อเครือข่าย Firebase ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่';
+    default:
+      return `ไม่สามารถเข้าสู่ระบบได้ (${code || (error instanceof Error ? error.message : 'ไม่ทราบสาเหตุ')})`;
+  }
+}
+
+export default function App() {
+  // Firebase Auth state
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [showLoginModal, setShowLoginModal] = useState(false);
+
+  // Firestore real-time collections state (zero localStorage / zero mock data)
+  const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [inventory, setInventory] = useState<EquipmentItem[]>([]);
+  const [settings, setSettings] = useState<SystemSettings>(INITIAL_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [firestorePermissionNotice, setFirestorePermissionNotice] = useState('');
+  const [isSeedingData, setIsSeedingData] = useState(false);
+
+  // UI & navigation state
+  const [viewAsRole, setViewAsRole] = useState<UserRole | null>(null);
+  const [headUnit, setHeadUnit] = useState<HeadUnit>('media_head');
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [prefillStudioDate, setPrefillStudioDate] = useState<string | undefined>(undefined);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [secondarySidebarOpen, setSecondarySidebarOpen] = useState(true);
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>(
+    () => INITIAL_SETTINGS.activeAcademicYear
+  );
+  const [printTarget, setPrintTarget] = useState<ServiceRequest | null>(null);
+  const [editTarget, setEditTarget] = useState<ServiceRequest | null>(null);
+  const [toast, setToast] = useState<{ message: string; isError?: boolean } | null>(null);
+
+  const showToast = useCallback((message: string, isError = false) => {
+    setToast({ message, isError });
+    window.setTimeout(() => {
+      setToast((curr) => (curr?.message === message ? null : curr));
+    }, 4500);
+  }, []);
+
+  const triggerTransition = useCallback(() => {
+    setIsTransitioning(true);
+    window.setTimeout(() => {
+      setIsTransitioning(false);
+    }, 240);
+  }, []);
+
+  // 1. Validate Firestore connection on startup
+  useEffect(() => {
+    void testConnection();
+  }, []);
+
+  // 2. Listen to Firebase Authentication state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setViewAsRole(null);
+        setRequests([]);
+        setInventory([]);
+        setSettingsLoaded(false);
+        setFirestorePermissionNotice('');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // 3. Subscribe to Cloud Firestore collections only when authenticated
+  useEffect(() => {
+    if (!authReady || !firebaseUser) {
+      setDataLoading(false);
+      return;
+    }
+
+    setDataLoading(true);
+    setFirestorePermissionNotice('');
+    let loadedSettings = false;
+    let loadedEquip = false;
+    let loadedReqs = false;
+
+    const markLoaded = () => {
+      if (loadedSettings && loadedEquip && loadedReqs) {
+        setDataLoading(false);
+      }
+    };
+
+    const handleListenerError = (op: OperationType, path: string, err: unknown) => {
+      const info = buildFirestoreErrorInfo(err, op, path);
+      console.error('Firestore Error: ', JSON.stringify(info));
+      if (isPermissionError(err)) {
+        setFirestorePermissionNotice(
+          'ยังไม่มีสิทธิ์อ่าน/เขียนฐานข้อมูล Cloud Firestore กรุณาตรวจสอบ Firestore Security Rules ใน Firebase Console (โปรเจกต์ srinan-media-center) ให้รองรับบัญชีที่เข้าสู่ระบบ'
+        );
+      } else {
+        setFirestorePermissionNotice(
+          `ไม่สามารถเชื่อมต่อฐานข้อมูล Cloud Firestore ได้ชั่วคราว: ${info.error}`
+        );
+      }
+      setDataLoading(false);
+    };
+
+    const unsubSettings = subscribeSystemSettings(
+      (docData) => {
+        setSettings(mergeSystemSettings(docData));
+        setSettingsLoaded(true);
+        loadedSettings = true;
+        markLoaded();
+      },
+      (err) => {
+        loadedSettings = true;
+        setSettingsLoaded(true);
+        handleListenerError(OperationType.GET, FIRESTORE_PATHS.settingsDoc, err);
+      }
+    );
+
+    const unsubEquipment = subscribeEquipment(
+      (items) => {
+        setInventory(items);
+        loadedEquip = true;
+        markLoaded();
+      },
+      (err) => {
+        loadedEquip = true;
+        handleListenerError(OperationType.LIST, FIRESTORE_PATHS.equipment, err);
+      }
+    );
+
+    const unsubRequests = subscribeRequests(
+      (items) => {
+        setRequests(items);
+        loadedReqs = true;
+        markLoaded();
+      },
+      (err) => {
+        loadedReqs = true;
+        handleListenerError(OperationType.LIST, FIRESTORE_PATHS.requests, err);
+      }
+    );
+
+    return () => {
+      unsubSettings();
+      unsubEquipment();
+      unsubRequests();
+    };
+  }, [authReady, firebaseUser?.uid]);
+
+  // 4. Enforce institutional domain / authorized account policy once settings are loaded
+  const resolvedAccess = useMemo(() => {
+    if (!firebaseUser?.email) {
+      return { allowed: false, role: 'user' as UserRole, headUnit: undefined, account: null };
+    }
+    const allowed = isEmailAllowedForLogin(firebaseUser.email, settings.authorizedAccounts);
+    const resolved = resolveEffectiveRole(firebaseUser.email, settings.authorizedAccounts);
+    return { allowed, ...resolved };
+  }, [firebaseUser?.email, settings.authorizedAccounts]);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    if (!settingsLoaded) return;
+
+    if (!resolvedAccess.allowed) {
+      setAuthError(
+        `บัญชี ${firebaseUser.email} ไม่ได้รับอนุญาต กรุณาเข้าสู่ระบบด้วยอีเมลโรงเรียน (@srinan.ac.th) หรือบัญชีที่ผู้ดูแลระบบกำหนดสิทธิ์เท่านั้น`
+      );
+      void signOut(auth);
+      return;
+    }
+
+    if (resolvedAccess.headUnit) {
+      setHeadUnit(resolvedAccess.headUnit);
+    }
+
+    // Sync user profile to Firestore users/{uid}
+    void syncUserProfileToFirestore(firebaseUser.uid, {
+      email: firebaseUser.email || '',
+      name: resolvedAccess.account?.name || firebaseUser.displayName || firebaseUser.email || '',
+      photoURL: firebaseUser.photoURL,
+      role: resolvedAccess.role,
+      headUnit: resolvedAccess.headUnit,
+    });
+  }, [
+    authReady,
+    firebaseUser,
+    settingsLoaded,
+    resolvedAccess.allowed,
+    resolvedAccess.role,
+    resolvedAccess.headUnit,
+    resolvedAccess.account?.name,
+  ]);
+
+  const actualRole: UserRole = resolvedAccess.role;
+  const role: UserRole = actualRole === 'admin' && viewAsRole ? viewAsRole : actualRole;
+  const isAuthenticated = Boolean(firebaseUser && resolvedAccess.allowed);
+
+  // Keep selectedAcademicYear valid when Firestore settings change
+  useEffect(() => {
+    if (
+      selectedAcademicYear !== 'all' &&
+      !settings.academicYears.includes(selectedAcademicYear)
+    ) {
+      setSelectedAcademicYear(settings.activeAcademicYear);
+    }
+  }, [settings.academicYears, settings.activeAcademicYear, selectedAcademicYear]);
+
+  const allowedTabs = useMemo(() => getAllowedTabsForRole(role), [role]);
+
+  // Ensure activeTab is permitted for current role
+  useEffect(() => {
+    if (!allowedTabs.includes(activeTab)) {
+      setActiveTab('dashboard');
+    }
+  }, [allowedTabs, activeTab]);
+
+  // Requests scoped by selected academic year
+  const scopedRequests = useMemo(() => {
+    if (selectedAcademicYear === 'all') return requests;
+    return requests.filter((req) => req.academicYear === selectedAcademicYear);
+  }, [requests, selectedAcademicYear]);
+
+  const currentUser: DemoUserProfile = useMemo(() => {
+    const email = (firebaseUser?.email || '').trim().toLowerCase();
+    if (!firebaseUser || !email) {
+      return {
+        role: 'user',
+        name: 'ผู้ใช้งานทั่วไป',
+        title: 'ครู / นักเรียน',
+        department: '',
+        email: '',
+      };
+    }
+    const matched = resolvedAccess.account;
+    if (matched) {
+      return {
+        role,
+        name: matched.name || firebaseUser.displayName || email.split('@')[0],
+        title: matched.title || ROLE_LABELS[role],
+        department: matched.department || '',
+        email,
+        headUnit: role === 'head' ? headUnit : undefined,
+      };
+    }
+    return {
+      role,
+      name: firebaseUser.displayName || email.split('@')[0],
+      title: ROLE_LABELS[role],
+      department: '',
+      email,
+      headUnit: role === 'head' ? headUnit : undefined,
+    };
+  }, [firebaseUser, resolvedAccess.account, role, headUnit]);
+
+  // --- Firebase Authentication Handlers ---
+  const handleGoogleSignIn = async () => {
+    if (isSigningIn) return;
+    setIsSigningIn(true);
+    setAuthError('');
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const email = result.user.email?.trim().toLowerCase() || '';
+      if (!isEmailAllowedForLogin(email, settings.authorizedAccounts)) {
+        await signOut(auth);
+        setAuthError(
+          `บัญชี ${email} ไม่ใช่อีเมลสถาบัน กรุณาเข้าสู่ระบบด้วยอีเมล Google ของโรงเรียน (@srinan.ac.th) หรือบัญชีที่ได้รับสิทธิ์จากผู้ดูแลระบบ`
+        );
+        return;
+      }
+      setShowLoginModal(false);
+      triggerTransition();
+      showToast(`เข้าสู่ระบบด้วย ${email} เรียบร้อยแล้ว`);
+    } catch (error) {
+      setAuthError(mapFirebaseAuthError(error));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      triggerTransition();
+      setMobileMenuOpen(false);
+      setActiveTab('dashboard');
+      setViewAsRole(null);
+      await signOut(auth);
+      showToast('ออกจากระบบเรียบร้อยแล้ว');
+    } catch (error) {
+      showToast(mapFirebaseAuthError(error), true);
+    }
+  };
+
+  const handleAdminPreviewRoleChange = (nextRole: UserRole) => {
+    if (actualRole !== 'admin') return;
+    triggerTransition();
+    setViewAsRole(nextRole === 'admin' ? null : nextRole);
+    const nextAllowed = getAllowedTabsForRole(nextRole);
+    if (!nextAllowed.includes(activeTab)) {
+      setActiveTab('dashboard');
+    }
+    showToast(`สลับมุมมองหน้าจอเป็น: ${ROLE_LABELS[nextRole]}`);
+  };
+
+  const handleNavigate = (tab: NavTab, prefillDate?: string) => {
+    if (tab === 'form-02' && prefillDate) {
+      setPrefillStudioDate(prefillDate);
+    }
+    if (!allowedTabs.includes(tab)) {
+      showToast('บทบาทปัจจุบันไม่มีสิทธิ์เข้าถึงเมนูนี้', true);
+      return;
+    }
+    if (tab !== activeTab) {
+      triggerTransition();
+    }
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  };
+
+  const handleFirestoreActionError = (fallbackMsg: string, error: unknown) => {
+    console.error(fallbackMsg, error);
+    if (isPermissionError(error)) {
+      showToast('ไม่มีสิทธิ์บันทึกข้อมูลใน Firestore กรุณาตรวจสอบ Firestore Rules และสิทธิ์บัญชี', true);
+    } else {
+      showToast(fallbackMsg, true);
+    }
+  };
+
+  // --- Cloud Firestore Workflow Mutations ---
+  const handleSubmitEquipmentRequest = async (
+    payload: Omit<
+      EquipmentRequest,
+      'id' | 'docNumber' | 'academicYear' | 'status' | 'createdAt' | 'createdByEmail'
+    >
+  ) => {
+    const targetYear = settings.activeAcademicYear;
+    const docNumber = generateDocNumber('equipment', requests, targetYear);
+    const nowIso = new Date().toISOString().slice(0, 16);
+    const created: EquipmentRequest = {
+      ...payload,
+      id: `req-${Date.now()}`,
+      docNumber,
+      academicYear: targetYear,
+      status: 'pending_staff',
+      createdAt: nowIso,
+      createdByEmail: currentUser.email,
+    };
+    try {
+      await createRequestInFirestore(created);
+      if (selectedAcademicYear !== 'all' && selectedAcademicYear !== targetYear) {
+        setSelectedAcademicYear(targetYear);
+      }
+      setActiveTab('requests');
+      showToast(`บันทึกคำร้องขอยืมอุปกรณ์ ${docNumber} ลงฐานข้อมูลเรียบร้อยแล้ว`);
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถส่งคำร้องขอยืมอุปกรณ์ได้', error);
+    }
+  };
+
+  const handleSubmitStudioRequest = async (
+    payload: Omit<
+      StudioRequest,
+      'id' | 'docNumber' | 'academicYear' | 'status' | 'createdAt' | 'createdByEmail'
+    >
+  ) => {
+    const targetYear = settings.activeAcademicYear;
+    const docNumber = generateDocNumber('studio', requests, targetYear);
+    const nowIso = new Date().toISOString().slice(0, 16);
+    const created: StudioRequest = {
+      ...payload,
+      id: `req-st-${Date.now()}`,
+      docNumber,
+      academicYear: targetYear,
+      status: 'pending_staff',
+      createdAt: nowIso,
+      createdByEmail: currentUser.email,
+    };
+    try {
+      await createRequestInFirestore(created);
+      if (selectedAcademicYear !== 'all' && selectedAcademicYear !== targetYear) {
+        setSelectedAcademicYear(targetYear);
+      }
+      setActiveTab('requests');
+      showToast(`บันทึกคำร้องขอใช้ห้องสตูดิโอ ${docNumber} ลงฐานข้อมูลเรียบร้อยแล้ว`);
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถส่งคำร้องขอใช้ห้องสตูดิโอได้', error);
+    }
+  };
+
+  const handleStaffForward = async (
+    requestId: string,
+    assignedHeadUnit: HeadUnit,
+    note: string
+  ) => {
+    const nowIso = new Date().toISOString().slice(0, 16);
+    try {
+      await updateRequestInFirestore(requestId, {
+        status: 'pending_head',
+        staffReview: {
+          reviewedBy: currentUser.name || settings.staffOfficerName,
+          reviewedAt: nowIso,
+          decision: 'forwarded',
+          assignedHeadUnit,
+          note,
+        },
+      });
+      showToast('ส่งต่อคำร้องไปยังหัวหน้างานฯ เรียบร้อยแล้ว');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถส่งต่อคำร้องได้', error);
+    }
+  };
+
+  const handleStaffReject = async (requestId: string, reason: string) => {
+    const nowIso = new Date().toISOString().slice(0, 16);
+    try {
+      await updateRequestInFirestore(requestId, {
+        status: 'rejected',
+        staffReview: {
+          reviewedBy: currentUser.name || settings.staffOfficerName,
+          reviewedAt: nowIso,
+          decision: 'rejected',
+          note: reason,
+        },
+      });
+      showToast('บันทึกสถานะไม่อนุญาตคำร้องเรียบร้อยแล้ว');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถบันทึกสถานะไม่อนุญาตได้', error);
+    }
+  };
+
+  const handleHeadApprove = async (requestId: string, comment: string) => {
+    const target = requests.find((r) => r.id === requestId);
+    if (!target) return;
+
+    const unit: HeadUnit =
+      target.staffReview?.assignedHeadUnit || (target.type === 'studio' ? 'media_head' : headUnit);
+    const approverName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+    const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+    const nowIso = new Date().toISOString().slice(0, 16);
+
+    try {
+      await updateRequestWithStockTransaction(
+        target,
+        {
+          status: target.type === 'equipment' ? 'borrowed' : 'approved',
+          headApproval: {
+            approvedBy: approverName,
+            approverTitle,
+            headUnit: unit,
+            approvedAt: nowIso,
+            decision: 'approved',
+            comment,
+          },
+        },
+        target.type === 'equipment' ? -1 : 0
+      );
+      showToast(
+        target.type === 'equipment'
+          ? `อนุมัติคำร้อง ${target.docNumber} และตัดสต็อกอุปกรณ์บน Firestore อัตโนมัติแล้ว`
+          : `อนุมัติจองห้องสตูดิโอ ${target.docNumber} และแสดงบนปฏิทินหลักแล้ว`
+      );
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถอนุมัติคำร้องได้', error);
+    }
+  };
+
+  const handleHeadReject = async (requestId: string, reason: string) => {
+    const target = requests.find((r) => r.id === requestId);
+    if (!target) return;
+    const unit: HeadUnit = target.staffReview?.assignedHeadUnit || headUnit;
+    const approverName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+    const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+    const nowIso = new Date().toISOString().slice(0, 16);
+
+    try {
+      await updateRequestInFirestore(requestId, {
+        status: 'rejected',
+        headApproval: {
+          approvedBy: approverName,
+          approverTitle,
+          headUnit: unit,
+          approvedAt: nowIso,
+          decision: 'rejected',
+          comment: reason,
+        },
+      });
+      showToast(`บันทึกไม่อนุญาตคำร้อง ${target.docNumber} เรียบร้อยแล้ว`);
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถบันทึกผลการพิจารณาได้', error);
+    }
+  };
+
+  const handleInitiateReturn = async (requestId: string) => {
+    const target = requests.find((r) => r.id === requestId);
+    if (!target || target.type !== 'equipment') return;
+    const nowIso = new Date().toISOString().slice(0, 16);
+    try {
+      await updateRequestInFirestore(requestId, {
+        status: 'return_pending_staff',
+        returnInfo: {
+          ...target.returnInfo,
+          initiatedAt: nowIso,
+        },
+      });
+      showToast('แจ้งส่งคืนอุปกรณ์แล้ว กรุณานำอุปกรณ์ส่งมอบให้เจ้าหน้าที่ตรวจรับ');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถแจ้งส่งคืนอุปกรณ์ได้', error);
+    }
+  };
+
+  const handleStaffInspectReturn = async (
+    requestId: string,
+    condition: ReturnCondition,
+    note: string
+  ) => {
+    const target = requests.find((r) => r.id === requestId);
+    if (!target || target.type !== 'equipment') return;
+    const nowIso = new Date().toISOString().slice(0, 16);
+    try {
+      await updateRequestInFirestore(requestId, {
+        status: 'return_pending_head',
+        returnInfo: {
+          ...target.returnInfo,
+          staffCheckedBy: currentUser.name || settings.staffOfficerName,
+          staffCheckedAt: nowIso,
+          condition,
+          staffNote: note,
+        },
+      });
+      showToast('บันทึกผลตรวจรับคืนแล้ว ส่งต่อหัวหน้างานฯ เพื่อลงนามรับทราบ');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถบันทึกผลตรวจรับคืนได้', error);
+    }
+  };
+
+  const handleHeadAcknowledgeReturn = async (requestId: string) => {
+    const target = requests.find((r) => r.id === requestId);
+    if (!target || target.type !== 'equipment') return;
+
+    const unit: HeadUnit = target.staffReview?.assignedHeadUnit || headUnit;
+    const approverName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+    const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+    const nowIso = new Date().toISOString().slice(0, 16);
+
+    try {
+      await updateRequestWithStockTransaction(
+        target,
+        {
+          status: 'returned',
+          returnInfo: {
+            ...target.returnInfo,
+            headAcknowledgedBy: approverName,
+            headAcknowledgedTitle: approverTitle,
+            headAcknowledgedAt: nowIso,
+          },
+        },
+        1
+      );
+      showToast(
+        `ลงนามรับทราบการคืน ${target.docNumber} และคืนจำนวนอุปกรณ์เข้าสต็อกบน Firestore แล้ว`
+      );
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถลงนามรับทราบการคืนได้', error);
+    }
+  };
+
+  // --- Request Edit & Delete Mutations (with pre-approval rule guard) ---
+  const handleUpdateRequest = async (updated: ServiceRequest) => {
+    const oldReq = requests.find((r) => r.id === updated.id);
+    if (!oldReq) return;
+    if (!canEditRequest(oldReq, role, currentUser.email)) {
+      setEditTarget(null);
+      showToast('คำร้องนี้ผ่านการอนุมัติขั้นต้นแล้ว ไม่สามารถแก้ไขได้', true);
+      return;
+    }
+
+    try {
+      await replaceRequestWithStockSync(oldReq, updated);
+      setEditTarget(null);
+      showToast(`บันทึกการแก้ไขคำร้อง ${updated.docNumber} เรียบร้อยแล้ว`);
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถบันทึกการแก้ไขคำร้องได้', error);
+    }
+  };
+
+  const handleDeleteRequest = async (requestId: string) => {
+    const target = requests.find((r) => r.id === requestId);
+    if (!target) return;
+    if (!canDeleteRequest(target, role, currentUser.email)) {
+      showToast('คำร้องนี้ผ่านการอนุมัติขั้นต้นแล้ว ไม่สามารถลบได้', true);
+      return;
+    }
+
+    try {
+      await deleteRequestWithStockRestore(target);
+      if (printTarget?.id === requestId) setPrintTarget(null);
+      if (editTarget?.id === requestId) setEditTarget(null);
+      showToast(`ลบคำร้อง ${target.docNumber} ออกจากระบบเรียบร้อยแล้ว`);
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถลบคำร้องได้', error);
+    }
+  };
+
+  // --- Inventory & Settings Firestore Mutations ---
+  const handleAddEquipment = async (item: Omit<EquipmentItem, 'id'>) => {
+    const created: EquipmentItem = { ...item, id: `eq-${Date.now()}` };
+    try {
+      await addEquipmentToFirestore(created);
+      showToast(`เพิ่มอุปกรณ์ "${item.name}" เข้าคลังบน Firestore เรียบร้อยแล้ว`);
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถเพิ่มอุปกรณ์เข้าคลังได้', error);
+    }
+  };
+
+  const handleUpdateEquipment = async (id: string, patch: Partial<EquipmentItem>) => {
+    try {
+      await updateEquipmentInFirestore(id, patch);
+      showToast('อัปเดตสถานะอุปกรณ์เรียบร้อยแล้ว');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถอัปเดตข้อมูลอุปกรณ์ได้', error);
+    }
+  };
+
+  const handleDeleteEquipment = async (id: string) => {
+    try {
+      await deleteEquipmentFromFirestore(id);
+      showToast('ลบรายการอุปกรณ์ออกจากคลังแล้ว');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถลบอุปกรณ์ออกจากคลังได้', error);
+    }
+  };
+
+  const handleSaveSettings = async (next: SystemSettings) => {
+    try {
+      await saveSystemSettingsToFirestore(next);
+      showToast('บันทึกการตั้งค่าระบบลง Cloud Firestore เรียบร้อยแล้ว');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถบันทึกการตั้งค่าระบบได้', error);
+    }
+  };
+
+  const handleSeedStarterData = async () => {
+    if (isSeedingData) return;
+    setIsSeedingData(true);
+    try {
+      await initializeStarterCatalogInFirestore(settings, INITIAL_EQUIPMENT);
+      showToast('นำเข้าข้อมูลตั้งค่าและคลังอุปกรณ์ตั้งต้นเข้าสู่ Cloud Firestore เรียบร้อยแล้ว');
+    } catch (error) {
+      handleFirestoreActionError('ไม่สามารถนำเข้าข้อมูลตั้งต้นเข้าสู่ Firestore ได้', error);
+    } finally {
+      setIsSeedingData(false);
+    }
+  };
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => allowedTabs.includes(item.tab));
+
+  const pendingActionCount = scopedRequests.filter((req) => {
+    if (role === 'staff') {
+      return req.status === 'pending_staff' || req.status === 'return_pending_staff';
+    }
+    if (role === 'head') {
+      return req.status === 'pending_head' || req.status === 'return_pending_head';
+    }
+    if (role === 'admin') {
+      return (
+        req.status === 'pending_staff' ||
+        req.status === 'pending_head' ||
+        req.status === 'return_pending_staff' ||
+        req.status === 'return_pending_head'
+      );
+    }
+    return false;
+  }).length;
+
+  const activeNavLabel =
+    visibleNavItems.find((n) => n.tab === activeTab)?.shortRoleLabel?.[role] ||
+    visibleNavItems.find((n) => n.tab === activeTab)?.label ||
+    'แดชบอร์ด';
+
+  const userInitial =
+    (currentUser.name || 'ผ')
+      .replace(/^ครู|^นางสาว|^นาง|^นาย|^เด็กหญิง|^เด็กชาย/, '')
+      .trim()
+      .slice(0, 1) || 'ส';
+
+  // Loading gate while Firebase Auth checks existing session
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F5F8FA] flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm px-8 py-7 flex flex-col items-center gap-3 text-center">
+          <SchoolCrest className="w-12 h-12" logoUrl={settings.logoDataUrl} />
+          <Loader2 className="w-6 h-6 text-[#009EF7] animate-spin" />
+          <div className="text-sm font-semibold text-[#131540]">
+            กำลังตรวจสอบสถานะการเข้าสู่ระบบ...
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Unauthenticated users see the pre-login Landing Page with Google Sign-In
+  if (!isAuthenticated) {
+    return (
+      <>
+        <LandingView
+          settings={settings}
+          inventory={inventory}
+          requests={requests}
+          isSigningIn={isSigningIn}
+          authError={authError}
+          onGoogleSignIn={handleGoogleSignIn}
+        />
+
+        {toast && (
+          <div
+            role="status"
+            className={`no-print fixed bottom-5 right-5 z-40 max-w-md px-4 py-3 rounded-2xl text-white text-sm shadow-lg border border-white/10 flex items-center justify-between gap-3 animate-toast-in ${
+              toast.isError ? 'bg-[#B91C1C]' : 'bg-[#131540]'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {toast.isError ? (
+                <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-[#009EF7] shrink-0" />
+              )}
+              <span>{toast.message}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="ปิดข้อความแจ้งเตือน"
+              className="text-slate-300 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {showLoginModal && (
+          <LoginView
+            schoolName={settings.schoolName}
+            centerName={settings.centerName}
+            logoUrl={settings.logoDataUrl}
+            isSigningIn={isSigningIn}
+            errorMessage={authError}
+            onGoogleSignIn={handleGoogleSignIn}
+            onClose={() => setShowLoginModal(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F5F8FA] flex">
+      {/* Desktop Double Sidebar (Metronic Demo 7 Style) */}
+      <div className="no-print hidden lg:flex shrink-0 sticky top-0 h-screen z-30">
+        {/* 1. Slim Dark Navy Icon Rail (#1E1E2D, 70px) */}
+        <aside
+          data-testid="icon-rail"
+          className="w-[70px] bg-[#1E1E2D] text-[#A1A5B7] flex flex-col items-center py-4 border-r border-white/[0.06] shrink-0"
+        >
+          <button
+            type="button"
+            onClick={() => handleNavigate('dashboard')}
+            title={`${settings.schoolName} · หน้าหลัก`}
+            aria-label="กลับหน้าแรกแดชบอร์ด"
+            className="w-11 h-11 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center mb-5 cursor-pointer"
+          >
+            <SchoolCrest className="w-8 h-8" logoUrl={settings.logoDataUrl} />
+          </button>
+
+          <nav
+            aria-label="แถบไอคอนเมนูหลัก"
+            className="flex-1 flex flex-col items-center gap-2 w-full px-2.5 overflow-y-auto"
+          >
+            {visibleNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.tab;
+              const displayLabel = item.shortRoleLabel?.[role] || item.label;
+              return (
+                <button
+                  key={item.tab}
+                  type="button"
+                  onClick={() => handleNavigate(item.tab)}
+                  title={displayLabel}
+                  aria-label={displayLabel}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative w-11 h-11 rounded-xl flex items-center justify-center cursor-pointer ${
+                    isActive
+                      ? 'bg-[#009EF7] text-white shadow-sm'
+                      : 'text-[#7E8299] hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <Icon className="w-5 h-5 shrink-0" />
+                  {item.tab === 'requests' && pendingActionCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F1416C] text-white text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#1E1E2D]">
+                      {pendingActionCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="pt-3 mt-2 border-t border-white/[0.08] flex flex-col items-center gap-2 w-full px-2.5">
+            <button
+              type="button"
+              onClick={() => setSecondarySidebarOpen((v) => !v)}
+              data-testid="toggle-secondary-sidebar"
+              title={secondarySidebarOpen ? 'ย่อแถบเมนูย่อย' : 'ขยายแถบเมนูย่อย'}
+              aria-label={secondarySidebarOpen ? 'ย่อแถบเมนูย่อย' : 'ขยายแถบเมนูย่อย'}
+              className="w-10 h-10 rounded-xl text-[#7E8299] hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+            >
+              {secondarySidebarOpen ? (
+                <PanelLeftClose className="w-5 h-5" />
+              ) : (
+                <PanelLeftOpen className="w-5 h-5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="ออกจากระบบ"
+              aria-label="ออกจากระบบ"
+              className="w-10 h-10 rounded-xl text-[#7E8299] hover:text-[#F1416C] hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
+        </aside>
+
+        {/* 2. Secondary Clean White Sidebar Panel */}
+        {secondarySidebarOpen && (
+          <aside
+            data-testid="secondary-sidebar"
+            className="w-[228px] bg-white border-r border-slate-200/80 flex flex-col shrink-0"
+          >
+            <div className="px-5 py-5 border-b border-slate-100">
+              <div className="font-display text-sm font-bold text-[#131540] leading-snug truncate">
+                {settings.schoolName}
+              </div>
+              <div className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
+                ศูนย์พัฒนาสื่อ นวัตกรรมฯ
+              </div>
+            </div>
+
+            <nav aria-label="เมนูหลัก" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+              <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-slate-400">
+                เมนูการใช้งาน
+              </div>
+              {visibleNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.tab;
+                const displayLabel = item.shortRoleLabel?.[role] || item.label;
+                return (
+                  <button
+                    key={item.tab}
+                    type="button"
+                    onClick={() => handleNavigate(item.tab)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between gap-2 cursor-pointer ${
+                      isActive
+                        ? 'bg-[#F1FAFF] text-[#131540] font-semibold'
+                        : 'text-slate-600 hover:bg-[#F5F8FA] hover:text-[#131540]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive ? 'text-[#009EF7]' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">{displayLabel}</span>
+                    </span>
+                    {item.tab === 'requests' && pendingActionCount > 0 && (
+                      <span className="text-xs font-bold tabular-nums text-[#F1416C] shrink-0">
+                        {pendingActionCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="p-4 border-t border-slate-100 space-y-3 bg-[#FAFCFE]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {firebaseUser?.photoURL ? (
+                  <img
+                    src={firebaseUser.photoURL}
+                    alt={currentUser.name}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-xl object-cover shrink-0 border border-slate-200"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-xl bg-[#131540] text-white font-display text-sm font-bold flex items-center justify-center shrink-0">
+                    {userInitial}
+                  </div>
+                )}
+                <div className="min-w-0 text-xs">
+                  <div className="font-semibold text-[#131540] truncate">{currentUser.name}</div>
+                  <div className="text-slate-500 truncate">{currentUser.email}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full px-3 py-2 text-xs font-medium text-slate-600 hover:text-[#F1416C] bg-white hover:bg-rose-50 border border-slate-200/80 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>ออกจากระบบ</span>
+              </button>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-40 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-[#151521]/60 backdrop-blur-[1px]"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative w-72 max-w-[85vw] bg-[#1E1E2D] text-white flex flex-col h-full z-10 shadow-xl">
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SchoolCrest className="w-8 h-8 shrink-0" logoUrl={settings.logoDataUrl} />
+                <span className="font-display text-sm font-bold truncate">
+                  {settings.schoolName}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="ปิดเมนูนำทาง"
+                className="p-1.5 text-slate-300 hover:bg-white/10 rounded-xl cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <nav aria-label="เมนูหลักมือถือ" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+              {visibleNavItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.tab;
+                const displayLabel = item.shortRoleLabel?.[role] || item.label;
+                return (
+                  <button
+                    key={item.tab}
+                    type="button"
+                    onClick={() => handleNavigate(item.tab)}
+                    className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between gap-2 cursor-pointer ${
+                      isActive
+                        ? 'bg-[#009EF7] text-white shadow-xs'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{displayLabel}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="p-4 border-t border-white/10">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>ออกจากระบบ</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area (#F5F8FA canvas) */}
+      <div className="no-print flex-1 flex flex-col min-w-0">
+        {/* Top Bar with Breadcrumb, Academic Year, Real Role Badge / Admin Preview & Switch Account */}
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200/75 px-3 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-2 sm:gap-3 relative">
+          {(isTransitioning || dataLoading) && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-0.5 bg-slate-100 overflow-hidden"
+            >
+              <div className="h-full w-full bg-gradient-to-r from-[#F1416C] via-[#009EF7] to-[#36B5FF] animate-top-progress" />
+            </div>
+          )}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="เปิดเมนูนำทาง"
+              className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-[#131540] hover:bg-[#F5F8FA] rounded-xl shrink-0 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <div className="hidden md:flex text-xs sm:text-sm text-slate-500 items-center gap-2 truncate">
+              <span className="text-slate-400">ศูนย์พัฒนาสื่อฯ</span>
+              <span className="text-slate-300">/</span>
+              <span className="font-display font-semibold text-[#131540] truncate">
+                {activeNavLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <CalendarDays className="w-4 h-4 text-slate-400 hidden sm:block shrink-0" />
+              <label
+                htmlFor="academic-year-filter"
+                className="text-xs font-medium text-slate-500 hidden xl:inline whitespace-nowrap"
+              >
+                ปีการศึกษา:
+              </label>
+              <select
+                id="academic-year-filter"
+                aria-label="เลือกปีการศึกษา"
+                value={selectedAcademicYear}
+                onChange={(e) => {
+                  triggerTransition();
+                  setSelectedAcademicYear(e.target.value);
+                }}
+                className="px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold text-[#131540] bg-[#F5F8FA] border border-slate-200 rounded-xl tabular-nums focus:outline-none focus:ring-2 focus:ring-[#009EF7] max-w-[100px] sm:max-w-none cursor-pointer"
+              >
+                {settings.academicYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    ปี {yr}
+                    {yr === settings.activeAcademicYear ? ' (ปัจจุบัน)' : ''}
+                  </option>
+                ))}
+                <option value="all">ทุกปีการศึกษา</option>
+              </select>
+            </div>
+
+            {actualRole === 'admin' ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <UserCog className="w-4 h-4 text-[#009EF7] hidden sm:block shrink-0" />
+                <label
+                  htmlFor="role-switcher"
+                  className="text-xs font-medium text-slate-500 hidden xl:inline whitespace-nowrap"
+                >
+                  มุมมองสิทธิ์:
+                </label>
+                <select
+                  id="role-switcher"
+                  aria-label="สลับมุมมองบทบาทสำหรับผู้ดูแลระบบ"
+                  value={role}
+                  onChange={(e) => handleAdminPreviewRoleChange(e.target.value as UserRole)}
+                  className="px-2 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-[#131540] bg-[#F1FAFF] border border-sky-200/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#009EF7] max-w-[120px] sm:max-w-[205px] cursor-pointer"
+                >
+                  <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                  <option value="head">หัวหน้างานสื่อฯ / โสตฯ (Head)</option>
+                  <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
+                  <option value="user">ผู้ใช้งานทั่วไป (ครู / นักเรียน)</option>
+                </select>
+              </div>
+            ) : (
+              <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#131540] bg-[#F1FAFF] border border-sky-200/80 rounded-xl whitespace-nowrap">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#009EF7]" />
+                <span>{ROLE_LABELS[actualRole]}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setAuthError('');
+                setShowLoginModal(true);
+              }}
+              data-testid="topbar-login-button"
+              className="px-2.5 sm:px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#131540] bg-white hover:bg-[#F5F8FA] border border-slate-200 shadow-2xs"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>เปลี่ยนบัญชี</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Live Action Notification Toast */}
+        {toast && (
+          <div
+            role="status"
+            className={`no-print fixed bottom-5 right-5 z-40 max-w-md px-4 py-3 rounded-2xl text-white text-sm shadow-lg border border-white/10 flex items-center justify-between gap-3 animate-toast-in ${
+              toast.isError ? 'bg-[#B91C1C]' : 'bg-[#131540]'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {toast.isError ? (
+                <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-[#009EF7] shrink-0" />
+              )}
+              <span>{toast.message}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="ปิดข้อความแจ้งเตือน"
+              className="text-slate-300 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Active Viewport */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto space-y-5">
+          {firestorePermissionNotice && (
+            <div
+              role="alert"
+              className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-5 py-4 flex items-start gap-3 text-sm"
+            >
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-semibold">แจ้งเตือนการเชื่อมต่อ Cloud Firestore</div>
+                <p className="text-xs leading-relaxed text-amber-800">{firestorePermissionNotice}</p>
+              </div>
+            </div>
+          )}
+
+          {actualRole === 'admin' && !dataLoading && !firestorePermissionNotice && inventory.length === 0 && (
+            <div className="bg-white border border-sky-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#F1FAFF] text-[#009EF7] flex items-center justify-center shrink-0">
+                  <Database className="w-4 h-4" />
+                </div>
+                <div className="text-xs sm:text-sm">
+                  <div className="font-semibold text-[#131540]">
+                    ยังไม่มีรายการอุปกรณ์ในฐานข้อมูล Cloud Firestore
+                  </div>
+                  <p className="text-slate-500 text-xs mt-0.5">
+                    คุณสามารถเพิ่มอุปกรณ์ใหม่ในหน้าคลังอุปกรณ์ หรือนำเข้าคลังอุปกรณ์ตั้งต้นของศูนย์พัฒนาสื่อฯ เพื่อเริ่มต้นใช้งานได้ทันที
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSeedingData}
+                onClick={handleSeedStarterData}
+                className="px-4 py-2 bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+              >
+                {isSeedingData ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Database className="w-3.5 h-3.5 text-[#36B5FF]" />
+                )}
+                <span>นำเข้าคลังอุปกรณ์ตั้งต้น</span>
+              </button>
+            </div>
+          )}
+
+          <div key={`${activeTab}-${selectedAcademicYear}`} className="animate-view-enter">
+            {activeTab === 'dashboard' && (
+              <DashboardView
+                requests={scopedRequests}
+                inventory={inventory}
+                role={role}
+                headUnit={headUnit}
+                currentUserEmail={currentUser.email}
+                isAuthenticated={isAuthenticated}
+                selectedAcademicYear={selectedAcademicYear}
+                onNavigate={handleNavigate}
+                onPrintRequest={setPrintTarget}
+              />
+            )}
+
+            {activeTab === 'form-01' && (
+              <EquipmentFormView
+                currentUser={currentUser}
+                inventory={inventory}
+                settings={settings}
+                onSubmit={handleSubmitEquipmentRequest}
+              />
+            )}
+
+            {activeTab === 'form-02' && (
+              <StudioFormView
+                currentUser={currentUser}
+                requests={requests}
+                settings={settings}
+                prefillDate={prefillStudioDate}
+                onSubmit={handleSubmitStudioRequest}
+              />
+            )}
+
+            {activeTab === 'requests' && (
+              <RequestsCenterView
+                requests={scopedRequests}
+                role={role}
+                headUnit={headUnit}
+                currentUserEmail={currentUser.email}
+                selectedAcademicYear={selectedAcademicYear}
+                settings={settings}
+                onChangeHeadUnit={setHeadUnit}
+                onNavigate={handleNavigate}
+                onEditRequest={setEditTarget}
+                onDeleteRequest={handleDeleteRequest}
+                onStaffForward={handleStaffForward}
+                onStaffReject={handleStaffReject}
+                onHeadApprove={handleHeadApprove}
+                onHeadReject={handleHeadReject}
+                onInitiateReturn={handleInitiateReturn}
+                onStaffInspectReturn={handleStaffInspectReturn}
+                onHeadAcknowledgeReturn={handleHeadAcknowledgeReturn}
+                onPrintRequest={setPrintTarget}
+              />
+            )}
+
+            {activeTab === 'inventory' && (
+              <InventoryView
+                inventory={inventory}
+                requests={requests}
+                onAddEquipment={handleAddEquipment}
+                onUpdateEquipment={handleUpdateEquipment}
+                onDeleteEquipment={handleDeleteEquipment}
+                onPrintRequest={setPrintTarget}
+              />
+            )}
+
+            {activeTab === 'analytics' && (
+              <AnalyticsView
+                requests={scopedRequests}
+                inventory={inventory}
+                selectedAcademicYear={selectedAcademicYear}
+                onPrintRequest={setPrintTarget}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsView
+                settings={settings}
+                onSaveSettings={handleSaveSettings}
+                onSeedStarterData={handleSeedStarterData}
+                isSeedingData={isSeedingData}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Firebase Google Sign-In Modal */}
+      {showLoginModal && (
+        <LoginView
+          schoolName={settings.schoolName}
+          centerName={settings.centerName}
+          logoUrl={settings.logoDataUrl}
+          isSigningIn={isSigningIn}
+          errorMessage={authError}
+          onGoogleSignIn={handleGoogleSignIn}
+          onClose={() => setShowLoginModal(false)}
+        />
+      )}
+
+      {/* Edit Request Modal */}
+      {editTarget && (
+        <EditRequestModal
+          request={editTarget}
+          inventory={inventory}
+          academicYears={settings.academicYears}
+          canChangeStatus={role === 'admin' || role === 'head'}
+          onSave={handleUpdateRequest}
+          onClose={() => setEditTarget(null)}
+        />
+      )}
+
+      {/* Official A4 Print-to-PDF Preview Modal */}
+      {printTarget && (
+        <PrintPreviewModal
+          request={printTarget}
+          settings={settings}
+          onClose={() => setPrintTarget(null)}
+        />
+      )}
+    </div>
+  );
+}
