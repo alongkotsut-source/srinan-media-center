@@ -2,10 +2,12 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
   runTransaction,
+  serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
@@ -22,6 +24,7 @@ import type {
 } from '../types';
 import {
   isAllowedEmail,
+  normalizeFirestoreRole,
   resolveEffectiveRole,
   stripUndefined,
   UNAUTHORIZED_EMAIL_MESSAGE,
@@ -29,10 +32,22 @@ import {
 
 export {
   isAllowedEmail,
+  normalizeFirestoreRole,
   resolveEffectiveRole,
   stripUndefined,
   UNAUTHORIZED_EMAIL_MESSAGE,
 };
+
+export interface FirestoreUserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  role: UserRole;
+  headUnit?: HeadUnit;
+  title?: string;
+  department?: string;
+}
 
 export const FIRESTORE_PATHS = {
   settingsDoc: 'settings/system',
@@ -124,36 +139,131 @@ export function subscribeRequests(
   );
 }
 
-export async function syncUserProfileToFirestore(
-  uid: string,
-  profile: {
-    email: string;
-    name: string;
-    photoURL?: string | null;
-    role: UserRole;
-    headUnit?: HeadUnit;
-  }
-): Promise<void> {
-  const path = `${FIRESTORE_PATHS.users}/${uid}`;
+/**
+ * Safely ensures a user profile document exists at `users/{uid}`:
+ * - First checks `getDoc(userRef)`.
+ * - ONLY when `!userSnap.exists()` (first-ever login) creates the document with `role: 'user'`.
+ * - When `userSnap.exists()`, NEVER calls `setDoc` and NEVER touches `role`;
+ *   only updates `displayName`, `photoURL`, and `lastLoginAt` via `updateDoc`.
+ */
+export async function ensureUserProfileDocument(params: {
+  uid: string;
+  email: string;
+  displayName?: string | null;
+  photoURL?: string | null;
+}): Promise<FirestoreUserProfile> {
+  const userRef = doc(db, FIRESTORE_PATHS.users, params.uid);
+  const path = `${FIRESTORE_PATHS.users}/${params.uid}`;
+  const cleanEmail = params.email.trim().toLowerCase();
+
+  let userSnap;
   try {
-    await setDoc(
-      doc(db, FIRESTORE_PATHS.users, uid),
-      stripUndefined({
-        uid,
-        email: profile.email.toLowerCase(),
-        name: profile.name,
-        photoURL: profile.photoURL || '',
-        role: profile.role,
-        headUnit: profile.headUnit,
-        updatedAt: new Date().toISOString(),
-      }),
-      { merge: true }
-    );
+    userSnap = await getDoc(userRef);
   } catch (error) {
-    // Non-fatal if user profile doc write is restricted by custom rules; log structured context
-    console.warn('User profile sync skipped:', error instanceof Error ? error.message : String(error));
-    void path;
+    handleFirestoreError(error, OperationType.GET, path);
   }
+
+  if (!userSnap.exists()) {
+    const newDoc = {
+      uid: params.uid,
+      email: cleanEmail,
+      displayName: params.displayName || cleanEmail.split('@')[0],
+      photoURL: params.photoURL || '',
+      role: 'user' as UserRole,
+      createdAt: serverTimestamp(),
+      lastLoginAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(userRef, newDoc);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+    return {
+      uid: params.uid,
+      email: cleanEmail,
+      displayName: newDoc.displayName,
+      photoURL: newDoc.photoURL,
+      role: 'user',
+    };
+  }
+
+  const existing = userSnap.data() as Record<string, unknown>;
+  const existingDisplayName =
+    typeof existing.displayName === 'string' && existing.displayName.trim()
+      ? existing.displayName
+      : typeof existing.name === 'string' && existing.name.trim()
+      ? existing.name
+      : '';
+
+  const nextDisplayName = params.displayName?.trim() || existingDisplayName || cleanEmail.split('@')[0];
+  const nextPhotoURL = params.photoURL ?? (typeof existing.photoURL === 'string' ? existing.photoURL : '');
+
+  try {
+    await updateDoc(userRef, {
+      displayName: nextDisplayName,
+      photoURL: nextPhotoURL,
+      lastLoginAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  const normalizedRole = normalizeFirestoreRole(existing.role) ?? 'user';
+  return {
+    uid: params.uid,
+    email: typeof existing.email === 'string' ? existing.email.trim().toLowerCase() : cleanEmail,
+    displayName: nextDisplayName,
+    photoURL: nextPhotoURL,
+    role: normalizedRole,
+    headUnit: existing.headUnit === 'av_head' || existing.headUnit === 'media_head' ? existing.headUnit : undefined,
+    title: typeof existing.title === 'string' ? existing.title : undefined,
+    department: typeof existing.department === 'string' ? existing.department : undefined,
+  };
+}
+
+/**
+ * Real-time listener on `users/{uid}` that reads `role` directly from Firestore
+ * and normalizes it with `.trim().toLowerCase()`.
+ */
+export function subscribeUserProfile(
+  uid: string,
+  onData: (profile: FirestoreUserProfile | null) => void,
+  onError: (error: unknown) => void
+): Unsubscribe {
+  const userRef = doc(db, FIRESTORE_PATHS.users, uid);
+  return onSnapshot(
+    userRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const normalizedRole = normalizeFirestoreRole(data.role);
+      const displayName =
+        typeof data.displayName === 'string' && data.displayName.trim()
+          ? data.displayName
+          : typeof data.name === 'string' && data.name.trim()
+          ? data.name
+          : '';
+      onData({
+        uid,
+        email: typeof data.email === 'string' ? data.email.trim().toLowerCase() : '',
+        displayName,
+        photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+        role: normalizedRole ?? 'user',
+        headUnit:
+          data.headUnit === 'av_head' || data.headUnit === 'media_head'
+            ? data.headUnit
+            : undefined,
+        title: typeof data.title === 'string' ? data.title : undefined,
+        department: typeof data.department === 'string' ? data.department : undefined,
+      });
+    },
+    (error) => {
+      onError(error);
+    }
+  );
 }
 
 export async function saveSystemSettingsToFirestore(settings: SystemSettings): Promise<void> {

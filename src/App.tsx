@@ -28,21 +28,22 @@ import {
   createRequestInFirestore,
   deleteEquipmentFromFirestore,
   deleteRequestWithStockRestore,
+  ensureUserProfileDocument,
   FIRESTORE_PATHS,
   initializeStarterCatalogInFirestore,
   isAllowedEmail,
   isPermissionError,
   replaceRequestWithStockSync,
-  resolveEffectiveRole,
   saveSystemSettingsToFirestore,
   subscribeEquipment,
   subscribeRequests,
   subscribeSystemSettings,
-  syncUserProfileToFirestore,
+  subscribeUserProfile,
   UNAUTHORIZED_EMAIL_MESSAGE,
   updateEquipmentInFirestore,
   updateRequestInFirestore,
   updateRequestWithStockTransaction,
+  type FirestoreUserProfile,
 } from './services/firestoreService';
 import { INITIAL_EQUIPMENT, INITIAL_SETTINGS } from './data/seedData';
 import type {
@@ -180,11 +181,16 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [showLoginModal, setShowLoginModal] = useState(false);
 
+  // Firestore user profile (`users/{firebaseUser.uid}`) real-time state
+  const [userProfile, setUserProfile] = useState<FirestoreUserProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileRetryTick, setProfileRetryTick] = useState(0);
+
   // Firestore real-time collections state (zero localStorage / zero mock data)
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [inventory, setInventory] = useState<EquipmentItem[]>([]);
   const [settings, setSettings] = useState<SystemSettings>(INITIAL_SETTINGS);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [firestorePermissionNotice, setFirestorePermissionNotice] = useState('');
   const [isSeedingData, setIsSeedingData] = useState(false);
@@ -228,10 +234,12 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
         setFirebaseUser(null);
+        setUserProfile(null);
+        setProfileLoading(false);
+        setProfileError('');
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
-        setSettingsLoaded(false);
         setFirestorePermissionNotice('');
         setAuthReady(true);
         return;
@@ -240,10 +248,12 @@ export default function App() {
       // Check @srinan.ac.th BEFORE setting currentUser/firebaseUser state or touching Firestore
       if (!isAllowedEmail(user.email)) {
         setFirebaseUser(null);
+        setUserProfile(null);
+        setProfileLoading(false);
+        setProfileError('');
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
-        setSettingsLoaded(false);
         setFirestorePermissionNotice('');
         setAuthError(UNAUTHORIZED_EMAIL_MESSAGE);
         setAuthReady(true);
@@ -256,11 +266,103 @@ export default function App() {
       }
 
       setAuthError('');
+      setProfileLoading(true);
+      setProfileError('');
       setFirebaseUser(user);
       setAuthReady(true);
     });
     return unsubscribe;
   }, []);
+
+  // 2b. Ensure & subscribe in real-time to `users/{firebaseUser.uid}` (never overwrite existing role)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAllowedEmail(firebaseUser.email)) {
+      setUserProfile(null);
+      setProfileLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let unsubProfile: (() => void) | null = null;
+    const uid = firebaseUser.uid;
+    const email = (firebaseUser.email || '').trim().toLowerCase();
+
+    setProfileLoading(true);
+    setProfileError('');
+
+    const initAndSubscribe = async () => {
+      try {
+        // 1. Always check getDoc(doc(db, 'users', uid)) first:
+        //    - Only creates role: 'user' if !userSnap.exists()
+        //    - If exists, updates ONLY displayName/photoURL/lastLoginAt via updateDoc (never touches role)
+        const ensured = await ensureUserProfileDocument({
+          uid,
+          email,
+          displayName: firebaseUser.displayName,
+          photoURL: firebaseUser.photoURL,
+        });
+        if (!cancelled) {
+          setUserProfile(ensured);
+          if (ensured.headUnit) {
+            setHeadUnit(ensured.headUnit);
+          }
+          setProfileLoading(false);
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        console.error('Failed to ensure user profile in Firestore:', err);
+        if (!cancelled) {
+          setProfileError(
+            isPermissionError(err)
+              ? `ไม่สามารถอ่านหรือบันทึกโปรไฟล์สิทธิ์ผู้ใช้ที่ users/${uid} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
+              : `เกิดข้อผิดพลาดในการโหลดโปรไฟล์สิทธิ์ผู้ใช้จาก Firestore: ${errMsg}`
+          );
+          setProfileLoading(false);
+        }
+      }
+
+      if (cancelled) return;
+
+      // 2. Real-time onSnapshot listener on doc(db, 'users', uid)
+      unsubProfile = subscribeUserProfile(
+        uid,
+        (profile) => {
+          if (cancelled) return;
+          if (profile) {
+            setUserProfile(profile);
+            if (profile.headUnit) {
+              setHeadUnit(profile.headUnit);
+            }
+            setProfileError('');
+          }
+          setProfileLoading(false);
+        },
+        (err) => {
+          const info = buildFirestoreErrorInfo(
+            err,
+            OperationType.GET,
+            `${FIRESTORE_PATHS.users}/${uid}`
+          );
+          console.error('Firestore User Profile Listener Error:', JSON.stringify(info));
+          if (!cancelled) {
+            setProfileError(
+              isPermissionError(err)
+                ? `ไม่สามารถอ่านสิทธิ์ผู้ใช้จาก users/${uid} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
+                : `เกิดข้อผิดพลาดในการซิงก์สิทธิ์ผู้ใช้แบบเรียลไทม์: ${info.error}`
+            );
+            setProfileLoading(false);
+          }
+        }
+      );
+    };
+
+    void initAndSubscribe();
+
+    return () => {
+      cancelled = true;
+      if (unsubProfile) unsubProfile();
+    };
+  }, [authReady, firebaseUser?.uid, profileRetryTick]);
 
   // 3. Subscribe to Cloud Firestore collections ONLY when authenticated with a valid @srinan.ac.th email
   useEffect(() => {
@@ -299,13 +401,11 @@ export default function App() {
     const unsubSettings = subscribeSystemSettings(
       (docData) => {
         setSettings(mergeSystemSettings(docData));
-        setSettingsLoaded(true);
         loadedSettings = true;
         markLoaded();
       },
       (err) => {
         loadedSettings = true;
-        setSettingsLoaded(true);
         handleListenerError(OperationType.GET, FIRESTORE_PATHS.settingsDoc, err);
       }
     );
@@ -341,41 +441,8 @@ export default function App() {
     };
   }, [authReady, firebaseUser?.uid]);
 
-  // 4. Resolve role for verified @srinan.ac.th users only
-  const resolvedAccess = useMemo(() => {
-    if (!firebaseUser || !isAllowedEmail(firebaseUser.email)) {
-      return { allowed: false, role: 'user' as UserRole, headUnit: undefined, account: null };
-    }
-    const resolved = resolveEffectiveRole(firebaseUser.email, settings.authorizedAccounts);
-    return { allowed: true, ...resolved };
-  }, [firebaseUser, settings.authorizedAccounts]);
-
-  useEffect(() => {
-    if (!authReady || !firebaseUser || !isAllowedEmail(firebaseUser.email)) return;
-    if (!settingsLoaded) return;
-
-    if (resolvedAccess.headUnit) {
-      setHeadUnit(resolvedAccess.headUnit);
-    }
-
-    // Sync user profile to Firestore users/{uid}
-    void syncUserProfileToFirestore(firebaseUser.uid, {
-      email: firebaseUser.email || '',
-      name: resolvedAccess.account?.name || firebaseUser.displayName || firebaseUser.email || '',
-      photoURL: firebaseUser.photoURL,
-      role: resolvedAccess.role,
-      headUnit: resolvedAccess.headUnit,
-    });
-  }, [
-    authReady,
-    firebaseUser,
-    settingsLoaded,
-    resolvedAccess.role,
-    resolvedAccess.headUnit,
-    resolvedAccess.account?.name,
-  ]);
-
-  const actualRole: UserRole = resolvedAccess.role;
+  // 4. Authoritative role strictly from Firestore `users/{uid}` (normalized .trim().toLowerCase())
+  const actualRole: UserRole = userProfile?.role ?? 'user';
   const role: UserRole = actualRole === 'admin' && viewAsRole ? viewAsRole : actualRole;
   const isAuthenticated = Boolean(firebaseUser && isAllowedEmail(firebaseUser.email));
 
@@ -406,7 +473,7 @@ export default function App() {
 
   const currentUser: DemoUserProfile = useMemo(() => {
     const email = (firebaseUser?.email || '').trim().toLowerCase();
-    if (!firebaseUser || !email) {
+    if (!firebaseUser || !email || !isAllowedEmail(email)) {
       return {
         role: 'user',
         name: 'ผู้ใช้งานทั่วไป',
@@ -415,26 +482,22 @@ export default function App() {
         email: '',
       };
     }
-    const matched = resolvedAccess.account;
-    if (matched) {
-      return {
-        role,
-        name: matched.name || firebaseUser.displayName || email.split('@')[0],
-        title: matched.title || ROLE_LABELS[role],
-        department: matched.department || '',
-        email,
-        headUnit: role === 'head' ? headUnit : undefined,
-      };
-    }
+    const matchedMeta = settings.authorizedAccounts.find(
+      (acc) => acc.email.trim().toLowerCase() === email
+    );
     return {
       role,
-      name: firebaseUser.displayName || email.split('@')[0],
-      title: ROLE_LABELS[role],
-      department: '',
+      name:
+        userProfile?.displayName ||
+        matchedMeta?.name ||
+        firebaseUser.displayName ||
+        email.split('@')[0],
+      title: userProfile?.title || matchedMeta?.title || ROLE_LABELS[role],
+      department: userProfile?.department || matchedMeta?.department || '',
       email,
       headUnit: role === 'head' ? headUnit : undefined,
     };
-  }, [firebaseUser, resolvedAccess.account, role, headUnit]);
+  }, [firebaseUser, userProfile, settings.authorizedAccounts, role, headUnit]);
 
   // --- Firebase Authentication Handlers ---
   const handleGoogleSignIn = async () => {
@@ -445,10 +508,12 @@ export default function App() {
       const result = await signInWithPopup(auth, googleProvider);
       if (!isAllowedEmail(result.user.email)) {
         setFirebaseUser(null);
+        setUserProfile(null);
+        setProfileLoading(false);
+        setProfileError('');
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
-        setSettingsLoaded(false);
         setAuthError(UNAUTHORIZED_EMAIL_MESSAGE);
         try {
           await signOut(auth);
@@ -943,6 +1008,64 @@ export default function App() {
     );
   }
 
+  // Wait for Firestore `users/{uid}` profile so role (e.g. admin) loads cleanly without flashing 'user'
+  if (profileLoading && !userProfile && !profileError) {
+    return (
+      <div className="min-h-screen bg-[#F5F8FA] flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm px-8 py-7 flex flex-col items-center gap-3 text-center">
+          <SchoolCrest className="w-12 h-12" logoUrl={settings.logoDataUrl} />
+          <Loader2 className="w-6 h-6 text-[#009EF7] animate-spin" />
+          <div className="text-sm font-semibold text-[#131540]">
+            กำลังโหลดข้อมูลสิทธิ์ผู้ใช้งานจาก Firestore...
+          </div>
+          <div className="text-xs text-slate-500">{firebaseUser?.email}</div>
+        </div>
+      </div>
+    );
+  }
+
+  // Explicit error screen if Firestore failed to load `users/{uid}` (NEVER silently fall back to 'user')
+  if (profileError && !userProfile) {
+    return (
+      <div className="min-h-screen bg-[#F5F8FA] flex items-center justify-center p-6">
+        <div
+          role="alert"
+          className="max-w-lg w-full bg-white border border-red-200 rounded-2xl shadow-sm p-7 space-y-4 text-center"
+        >
+          <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <h1 className="font-display text-lg font-bold text-[#131540]">
+            ไม่สามารถโหลดข้อมูลสิทธิ์ผู้ใช้จาก Cloud Firestore ได้
+          </h1>
+          <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3.5 text-left leading-relaxed">
+            {profileError}
+          </p>
+          <p className="text-xs text-slate-500">
+            บัญชีที่เข้าสู่ระบบ: <strong className="text-[#131540]">{firebaseUser?.email}</strong> ·
+            UID: <span className="font-mono">{firebaseUser?.uid}</span>
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => setProfileRetryTick((t) => t + 1)}
+              className="px-4 py-2.5 bg-[#131540] hover:bg-[#1E2258] text-white text-xs sm:text-sm font-semibold rounded-xl cursor-pointer"
+            >
+              ลองโหลดสิทธิ์ใหม่อีกครั้ง
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs sm:text-sm font-medium rounded-xl cursor-pointer"
+            >
+              ออกจากระบบ
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F5F8FA] flex">
       {/* Desktop Double Sidebar (Metronic Demo 7 Style) */}
@@ -1306,6 +1429,28 @@ export default function App() {
 
         {/* Active Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto space-y-5">
+          {profileError && (
+            <div
+              role="alert"
+              className="bg-red-50 border border-red-200 text-red-900 rounded-2xl px-5 py-4 flex items-start justify-between gap-3 text-sm"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold">เกิดข้อผิดพลาดในการอ่าน/ซิงก์สิทธิ์ผู้ใช้จาก Firestore</div>
+                  <p className="text-xs leading-relaxed text-red-800">{profileError}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileRetryTick((t) => t + 1)}
+                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                ลองใหม่
+              </button>
+            </div>
+          )}
+
           {firestorePermissionNotice && (
             <div
               role="alert"

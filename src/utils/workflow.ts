@@ -1134,6 +1134,15 @@ export function isAllowedEmail(email: string | null | undefined): boolean {
   );
 }
 
+export function normalizeFirestoreRole(rawRole: unknown): UserRole | null {
+  if (typeof rawRole !== 'string') return null;
+  const cleaned = rawRole.trim().toLowerCase();
+  if (cleaned === 'admin' || cleaned === 'head' || cleaned === 'staff' || cleaned === 'user') {
+    return cleaned;
+  }
+  return null;
+}
+
 export function resolveEffectiveRole(
   email: string | null | undefined,
   authorizedAccounts: AuthorizedAccount[]

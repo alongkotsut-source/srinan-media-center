@@ -25,6 +25,7 @@ import {
   isOutsideWorkingHours,
   isRequestCompletedOrPast,
   isWeekendOrHoliday,
+  normalizeFirestoreRole,
   paginateItems,
   parseThaiDateToIso,
   resolveAccountByEmail,
@@ -595,6 +596,19 @@ test('isAllowedEmail strictly allows @srinan.ac.th only and blocks all personal/
   assert.equal(isAllowedEmail(''), false);
   assert.equal(isAllowedEmail(null), false);
   assert.equal(isAllowedEmail(undefined), false);
+});
+
+test('normalizeFirestoreRole trims, lowercases, and validates Firestore role values', () => {
+  assert.equal(normalizeFirestoreRole('admin'), 'admin');
+  assert.equal(normalizeFirestoreRole('  ADMIN  '), 'admin');
+  assert.equal(normalizeFirestoreRole('Head '), 'head');
+  assert.equal(normalizeFirestoreRole(' STAFF'), 'staff');
+  assert.equal(normalizeFirestoreRole('user'), 'user');
+  assert.equal(normalizeFirestoreRole('superadmin'), null);
+  assert.equal(normalizeFirestoreRole(''), null);
+  assert.equal(normalizeFirestoreRole(null), null);
+  assert.equal(normalizeFirestoreRole(undefined), null);
+  assert.equal(normalizeFirestoreRole(123), null);
 });
 
 
