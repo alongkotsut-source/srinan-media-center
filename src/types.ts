@@ -181,5 +181,4 @@ export interface SystemSettings {
   mediaHeadTitle: string;
   avHeadName: string;
   avHeadTitle: string;
-  authorizedAccounts: AuthorizedAccount[];
 }

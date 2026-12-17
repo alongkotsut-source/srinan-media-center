@@ -16,12 +16,13 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import type { AuthorizedAccount, HeadUnit, SystemSettings, UserRole } from '../types';
+import type { HeadUnit, SystemSettings, UserRole } from '../types';
+import type { FirestoreUserProfile } from '../services/firestoreService';
 import {
-  deduplicateAuthorizedAccounts,
   getHeadUnitLabel,
   getRoleLabel,
   isSafeImageUrl,
+  normalizeEmailKey,
   validateAcademicYear,
   validateSchoolEmail,
 } from '../utils/workflow';
@@ -31,15 +32,18 @@ import defaultHeroStudioImage from '../assets/images/hero_media_studio_179752110
 interface SettingsViewProps {
   settings: SystemSettings;
   currentUserEmail: string;
+  usersList: FirestoreUserProfile[];
+  usersLoadError?: string;
   onSaveSettings: (next: SystemSettings) => boolean | void | Promise<boolean | void>;
-  onSyncAccountRole: (
-    nextSettings: SystemSettings,
-    account: AuthorizedAccount
-  ) => boolean | void | Promise<boolean | void>;
-  onRemoveAccountRole: (
-    nextSettings: SystemSettings,
-    removedEmail: string
-  ) => boolean | void | Promise<boolean | void>;
+  onUpsertUserRole: (params: {
+    email: string;
+    displayName: string;
+    title?: string;
+    department?: string;
+    role: UserRole;
+    headDepartment?: HeadUnit;
+  }) => boolean | void | Promise<boolean | void>;
+  onDeleteUserRole: (email: string) => boolean | void | Promise<boolean | void>;
   onClearAllOperationalData: () => void | Promise<void>;
   isClearingData?: boolean;
 }
@@ -99,9 +103,11 @@ function compressImageFileToDataUrl(file: File): Promise<string> {
 export function SettingsView({
   settings,
   currentUserEmail,
+  usersList,
+  usersLoadError = '',
   onSaveSettings,
-  onSyncAccountRole,
-  onRemoveAccountRole,
+  onUpsertUserRole,
+  onDeleteUserRole,
   onClearAllOperationalData,
   isClearingData = false,
 }: SettingsViewProps) {
@@ -312,54 +318,44 @@ export function SettingsView({
     }
   };
 
-  // --- Authorized Account / Staff & Role Email handlers (strict 1 email = 1 role + instant Firestore sync) ---
+  // --- Direct `doc(db, 'users', emailKey)` Permission Handlers ---
   const handleAddAccount = async () => {
-    const emailClean = accEmail.trim().toLowerCase();
+    const emailKey = normalizeEmailKey(accEmail);
     if (!accName.trim()) {
       setAccError('กรุณากรอกชื่อ-นามสกุล');
       return;
     }
-    if (!validateSchoolEmail(emailClean)) {
+    if (!validateSchoolEmail(emailKey)) {
       setAccError('กรุณากรอกอีเมลสถาบันที่ลงท้ายด้วย @srinan.ac.th เท่านั้น');
       return;
     }
-    if (draft.authorizedAccounts.some((a) => a.email.trim().toLowerCase() === emailClean)) {
+    if (usersList.some((u) => normalizeEmailKey(u.email) === emailKey)) {
       setAccError(
-        `อีเมล ${emailClean} มีอยู่ในรายการแล้ว (1 บัญชีมีได้เพียง 1 สิทธิ์ กรุณาแก้ไขสิทธิ์จากแถวเดิมในตารางด้านล่าง)`
+        `อีเมล ${emailKey} มีอยู่ในคอลเลกชัน users แล้ว (1 บัญชีมีได้เพียง 1 สิทธิ์ กรุณาแก้ไขสิทธิ์จากแถวเดิมในตารางด้านล่าง)`
       );
       return;
     }
-    if (emailClean === normalizedCurrentAdminEmail && accRole !== 'admin') {
+    if (emailKey === normalizedCurrentAdminEmail && accRole !== 'admin') {
       setAccError('ไม่สามารถลดสิทธิ์ผู้ดูแลระบบของบัญชีที่คุณกำลังใช้งานอยู่ได้');
       return;
     }
 
-    const created: AuthorizedAccount = {
-      id: `acc-${Date.now()}`,
-      name: accName.trim(),
-      title: accTitle.trim() || getRoleLabel(accRole),
-      email: emailClean,
-      role: accRole,
-      headUnit: accRole === 'head' ? accHeadUnit : undefined,
-      department: 'ศูนย์พัฒนาสื่อ นวัตกรรมฯ',
-    };
-
-    const updated: SystemSettings = {
-      ...draft,
-      authorizedAccounts: deduplicateAuthorizedAccounts([created, ...draft.authorizedAccounts]),
-    };
-    setDraft(updated);
     setAccError('');
-    setSyncingAccountEmail(emailClean);
+    setSyncingAccountEmail(emailKey);
     try {
-      const ok = await onSyncAccountRole(updated, created);
+      const ok = await onUpsertUserRole({
+        email: emailKey,
+        displayName: accName.trim(),
+        title: accTitle.trim() || getRoleLabel(accRole),
+        department: 'ศูนย์พัฒนาสื่อ นวัตกรรมฯ',
+        role: accRole,
+        headDepartment: accRole === 'head' ? accHeadUnit : undefined,
+      });
       if (ok !== false) {
         setAccName('');
         setAccTitle('');
         setAccEmail('');
         flashSaved();
-      } else {
-        setDraft(settings);
       }
     } finally {
       setSyncingAccountEmail('');
@@ -367,68 +363,51 @@ export function SettingsView({
   };
 
   const handleUpdateAccountRole = async (
-    id: string,
+    targetUser: FirestoreUserProfile,
     nextRole: UserRole,
-    nextHeadUnit?: HeadUnit
+    nextHeadDepartment?: HeadUnit
   ) => {
-    const target = draft.authorizedAccounts.find((acc) => acc.id === id);
-    if (!target) return;
-    const cleanEmail = target.email.trim().toLowerCase();
-    if (cleanEmail === normalizedCurrentAdminEmail && nextRole !== 'admin') {
+    const emailKey = normalizeEmailKey(targetUser.email);
+    if (emailKey === normalizedCurrentAdminEmail && nextRole !== 'admin') {
       setAccError('ไม่สามารถลดสิทธิ์ผู้ดูแลระบบของบัญชีที่คุณกำลังใช้งานอยู่ได้');
       return;
     }
 
-    const updatedAccount: AuthorizedAccount = {
-      ...target,
-      email: cleanEmail,
-      role: nextRole,
-      headUnit: nextRole === 'head' ? nextHeadUnit || target.headUnit || 'media_head' : undefined,
-    };
-
-    const updated: SystemSettings = {
-      ...draft,
-      authorizedAccounts: deduplicateAuthorizedAccounts(
-        draft.authorizedAccounts.map((acc) => (acc.id === id ? updatedAccount : acc))
-      ),
-    };
-    setDraft(updated);
     setAccError('');
-    setSyncingAccountEmail(cleanEmail);
+    setSyncingAccountEmail(emailKey);
     try {
-      const ok = await onSyncAccountRole(updated, updatedAccount);
+      const ok = await onUpsertUserRole({
+        email: emailKey,
+        displayName: targetUser.displayName,
+        title: targetUser.title || getRoleLabel(nextRole),
+        department: targetUser.department || 'ศูนย์พัฒนาสื่อ นวัตกรรมฯ',
+        role: nextRole,
+        headDepartment:
+          nextRole === 'head'
+            ? nextHeadDepartment || targetUser.headDepartment || 'media_head'
+            : undefined,
+      });
       if (ok !== false) {
         flashSaved();
-      } else {
-        setDraft(settings);
       }
     } finally {
       setSyncingAccountEmail('');
     }
   };
 
-  const handleRemoveAccount = async (id: string) => {
-    const target = draft.authorizedAccounts.find((acc) => acc.id === id);
-    if (!target) return;
-    const cleanEmail = target.email.trim().toLowerCase();
-    if (cleanEmail === normalizedCurrentAdminEmail) {
+  const handleRemoveAccount = async (targetUser: FirestoreUserProfile) => {
+    const emailKey = normalizeEmailKey(targetUser.email);
+    if (emailKey === normalizedCurrentAdminEmail) {
       setAccError('ไม่สามารถลบบัญชีผู้ดูแลระบบที่คุณกำลังใช้งานอยู่ได้');
       return;
     }
 
-    const updated: SystemSettings = {
-      ...draft,
-      authorizedAccounts: draft.authorizedAccounts.filter((acc) => acc.id !== id),
-    };
-    setDraft(updated);
     setAccError('');
-    setSyncingAccountEmail(cleanEmail);
+    setSyncingAccountEmail(emailKey);
     try {
-      const ok = await onRemoveAccountRole(updated, cleanEmail);
+      const ok = await onDeleteUserRole(emailKey);
       if (ok !== false) {
         flashSaved();
-      } else {
-        setDraft(settings);
       }
     } finally {
       setSyncingAccountEmail('');
@@ -781,14 +760,24 @@ export function SettingsView({
             </div>
           </div>
           <span className="text-xs font-semibold text-slate-600 tabular-nums shrink-0">
-            ทั้งหมด {draft.authorizedAccounts.length} บัญชี
+            ทั้งหมด {usersList.length} บัญชี
           </span>
         </div>
 
         <div className="p-6 space-y-5">
+          {usersLoadError && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>{usersLoadError}</span>
+            </div>
+          )}
+
           <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
             <div className="text-xs font-semibold text-[#0F294A]">
-              เพิ่มรายชื่อและกำหนดสิทธิ์ตามอีเมล @srinan.ac.th
+              เพิ่มรายชื่อและกำหนดสิทธิ์ตามอีเมล @srinan.ac.th (บันทึกตรงที่คอลเลกชัน users)
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
@@ -851,7 +840,7 @@ export function SettingsView({
             {accRole === 'head' && (
               <div className="max-w-xs">
                 <label htmlFor="acc-head-unit" className="block text-xs font-medium text-slate-700 mb-1">
-                  สายอนุมัติหัวหน้างาน
+                  สายอนุมัติหัวหน้างาน (headDepartment)
                 </label>
                 <select
                   id="acc-head-unit"
@@ -874,7 +863,8 @@ export function SettingsView({
             <button
               type="button"
               onClick={handleAddAccount}
-              className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              disabled={Boolean(syncingAccountEmail)}
+              className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>เพิ่มรายชื่อและสิทธิ์เข้าใช้งาน</span>
@@ -886,28 +876,28 @@ export function SettingsView({
               <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold">ชื่อ-นามสกุลและตำแหน่ง</th>
-                  <th className="py-2.5 px-3 font-semibold">อีเมลล็อกอิน</th>
+                  <th className="py-2.5 px-3 font-semibold">อีเมลล็อกอิน (Document ID)</th>
                   <th className="py-2.5 px-3 font-semibold">สิทธิ์การใช้งาน</th>
                   <th className="py-2.5 px-3 font-semibold text-right">ลบ</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {draft.authorizedAccounts.length === 0 ? (
+                {usersList.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-6 px-4 text-center text-slate-500">
-                      ยังไม่มีรายการกำหนดสิทธิ์ตามอีเมล (บัญชีที่ไม่ได้กำหนดไว้จะมีสิทธิ์เป็นผู้ใช้งานทั่วไปโดยอัตโนมัติ)
+                      ยังไม่มีรายการสิทธิ์ผู้ใช้งานในคอลเลกชัน users (บัญชีที่เข้าสู่ระบบใหม่โดยไม่ได้กำหนดล่วงหน้าจะได้รับสิทธิ์เป็นผู้ใช้งานทั่วไปโดยอัตโนมัติ)
                     </td>
                   </tr>
                 ) : (
-                  draft.authorizedAccounts.map((acc) => {
-                    const cleanEmail = acc.email.trim().toLowerCase();
+                  usersList.map((userDoc) => {
+                    const cleanEmail = normalizeEmailKey(userDoc.email);
                     const isSelfAdmin = cleanEmail === normalizedCurrentAdminEmail;
                     const isRowSyncing = syncingAccountEmail === cleanEmail;
                     return (
-                      <tr key={acc.id} className="hover:bg-slate-50/70">
+                      <tr key={cleanEmail} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-slate-900">
-                            {acc.name}
+                            {userDoc.displayName}
                             {isSelfAdmin && (
                               <span className="ml-1.5 text-[11px] font-medium text-[#1D63B8]">
                                 (บัญชีของคุณ)
@@ -915,9 +905,9 @@ export function SettingsView({
                             )}
                           </div>
                           <div className="text-slate-500">
-                            {acc.title}
-                            {acc.role === 'head' && acc.headUnit
-                              ? ` · ${getHeadUnitLabel(acc.headUnit)}`
+                            {userDoc.title || getRoleLabel(userDoc.role)}
+                            {userDoc.role === 'head' && userDoc.headDepartment
+                              ? ` · ${getHeadUnitLabel(userDoc.headDepartment)}`
                               : ''}
                           </div>
                         </td>
@@ -927,28 +917,28 @@ export function SettingsView({
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <div className="flex flex-wrap items-center gap-2">
                             <select
-                              aria-label={`เปลี่ยนสิทธิ์ของ ${acc.name}`}
-                              value={acc.role}
+                              aria-label={`เปลี่ยนสิทธิ์ของ ${userDoc.displayName}`}
+                              value={userDoc.role}
                               disabled={isSelfAdmin || isRowSyncing}
                               onChange={(e) =>
-                                handleUpdateAccountRole(acc.id, e.target.value as UserRole)
+                                handleUpdateAccountRole(userDoc, e.target.value as UserRole)
                               }
                               className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white disabled:opacity-60"
                             >
-                              <option value="user">ผู้ใช้งานทั่วไป (User)</option>
-                              <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
-                              <option value="head">หัวหน้างานฯ (Head)</option>
-                              <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                              <option value="user">ผู้ใช้งานทั่วไป (user)</option>
+                              <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (staff)</option>
+                              <option value="head">หัวหน้างานฯ (head)</option>
+                              <option value="admin">ผู้ดูแลระบบ (admin)</option>
                             </select>
 
-                            {acc.role === 'head' && (
+                            {userDoc.role === 'head' && (
                               <select
-                                aria-label={`เลือกสายอนุมัติของ ${acc.name}`}
-                                value={acc.headUnit || 'media_head'}
+                                aria-label={`เลือกสายอนุมัติของ ${userDoc.displayName}`}
+                                value={userDoc.headDepartment || 'media_head'}
                                 disabled={isRowSyncing}
                                 onChange={(e) =>
                                   handleUpdateAccountRole(
-                                    acc.id,
+                                    userDoc,
                                     'head',
                                     e.target.value as HeadUnit
                                   )
@@ -968,13 +958,13 @@ export function SettingsView({
                         <td className="py-2.5 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => handleRemoveAccount(acc.id)}
+                            onClick={() => handleRemoveAccount(userDoc)}
                             disabled={isSelfAdmin || isRowSyncing}
-                            aria-label={`ลบบัญชี ${acc.name}`}
+                            aria-label={`ลบบัญชี ${userDoc.displayName}`}
                             title={
                               isSelfAdmin
                                 ? 'ไม่สามารถลบบัญชีผู้ดูแลระบบที่กำลังใช้งานอยู่ได้'
-                                : 'ลบสิทธิ์บัญชีนี้'
+                                : 'ลบเอกสารสิทธิ์บัญชีนี้'
                             }
                             className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
                           >

@@ -12,13 +12,11 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
-  AuthorizedAccount,
   EquipmentItem,
   EquipmentRequest,
   HeadUnit,
@@ -28,34 +26,34 @@ import type {
   UserRole,
 } from '../types';
 import {
-  deduplicateAuthorizedAccounts,
   isAllowedEmail,
   isSafeImageUrl,
+  normalizeEmailKey,
   normalizeFirestoreRole,
-  resolveEffectiveRole,
-  resolveFinalUserAccess,
+  normalizeHeadDepartment,
+  resolveUserAccessFromDoc,
   stripUndefined,
   UNAUTHORIZED_EMAIL_MESSAGE,
 } from '../utils/workflow';
 
 export {
-  deduplicateAuthorizedAccounts,
   isAllowedEmail,
   isSafeImageUrl,
+  normalizeEmailKey,
   normalizeFirestoreRole,
-  resolveEffectiveRole,
-  resolveFinalUserAccess,
+  normalizeHeadDepartment,
+  resolveUserAccessFromDoc,
   stripUndefined,
   UNAUTHORIZED_EMAIL_MESSAGE,
 };
 
 export interface FirestoreUserProfile {
-  uid: string;
-  email: string;
+  email: string; // Document ID in `users/{emailKey}` (always lowercase)
+  uid?: string;
   displayName: string;
   photoURL: string;
-  role: UserRole;
-  headUnit?: HeadUnit;
+  role: UserRole; // Strictly 'admin' | 'staff' | 'head' | 'user'
+  headDepartment?: HeadUnit; // Stored separately for Head sub-department
   title?: string;
   department?: string;
 }
@@ -63,7 +61,6 @@ export interface FirestoreUserProfile {
 export const FIRESTORE_PATHS = {
   settingsDoc: 'settings/system',
   publicBrandingDoc: 'settings/public',
-  roleAssignments: 'roleAssignments',
   equipment: 'equipment',
   requests: 'requests',
   users: 'users',
@@ -191,12 +188,48 @@ export function subscribeRequests(
   );
 }
 
+function parseUserProfileDoc(
+  docId: string,
+  data: Record<string, unknown>
+): FirestoreUserProfile {
+  const emailKey = normalizeEmailKey(
+    typeof data.email === 'string' && data.email.trim() ? data.email : docId
+  );
+  const role = normalizeFirestoreRole(data.role) ?? 'user';
+  const headDepartment =
+    role === 'head'
+      ? normalizeHeadDepartment(data.headDepartment ?? data.subRole ?? data.headUnit) ??
+        'media_head'
+      : undefined;
+  const displayName =
+    typeof data.displayName === 'string' && data.displayName.trim()
+      ? data.displayName.trim()
+      : typeof data.name === 'string' && data.name.trim()
+      ? data.name.trim()
+      : emailKey.split('@')[0] || '';
+
+  return {
+    email: emailKey,
+    uid: typeof data.uid === 'string' && data.uid.trim() ? data.uid.trim() : undefined,
+    displayName,
+    photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+    role,
+    headDepartment,
+    title: typeof data.title === 'string' && data.title.trim() ? data.title.trim() : undefined,
+    department:
+      typeof data.department === 'string' && data.department.trim()
+        ? data.department.trim()
+        : undefined,
+  };
+}
+
 /**
- * Safely ensures a user profile document exists at `users/{uid}`:
- * - First checks `getDoc(userRef)`.
- * - ONLY when `!userSnap.exists()` (first-ever login) creates the document with `role: 'user'`.
- * - When `userSnap.exists()`, NEVER calls `setDoc` and NEVER touches `role`;
- *   only updates `displayName`, `photoURL`, and `lastLoginAt` via `updateDoc`.
+ * Safely ensures a user document exists at `doc(db, 'users', email.trim().toLowerCase())`:
+ * - Always checks `getDoc(userRef)` first.
+ * - If the document ALREADY exists (e.g., Admin pre-assigned their email & role):
+ *   immediately reads its `role` & `headDepartment`, and updates ONLY `uid`, `photoURL`,
+ *   and `lastLoginAt` (never overwriting `role` or `headDepartment`).
+ * - ONLY when `!userSnap.exists()` creates the document with `role: 'user'`.
  */
 export async function ensureUserProfileDocument(params: {
   uid: string;
@@ -204,9 +237,9 @@ export async function ensureUserProfileDocument(params: {
   displayName?: string | null;
   photoURL?: string | null;
 }): Promise<FirestoreUserProfile> {
-  const userRef = doc(db, FIRESTORE_PATHS.users, params.uid);
-  const path = `${FIRESTORE_PATHS.users}/${params.uid}`;
-  const cleanEmail = params.email.trim().toLowerCase();
+  const emailKey = normalizeEmailKey(params.email);
+  const userRef = doc(db, FIRESTORE_PATHS.users, emailKey);
+  const path = `${FIRESTORE_PATHS.users}/${emailKey}`;
 
   let userSnap;
   try {
@@ -216,43 +249,12 @@ export async function ensureUserProfileDocument(params: {
   }
 
   if (!userSnap.exists()) {
-    // Check if Admin pre-assigned a role for this email before their first login
-    let assignedRole: UserRole = 'user';
-    let assignedHeadUnit: HeadUnit | undefined;
-    let assignedTitle: string | undefined;
-    let assignedDepartment: string | undefined;
-
-    try {
-      const assignSnap = await getDoc(doc(db, FIRESTORE_PATHS.roleAssignments, cleanEmail));
-      if (assignSnap.exists()) {
-        const assignData = assignSnap.data() as Record<string, unknown>;
-        const parsedRole = normalizeFirestoreRole(assignData.role);
-        if (parsedRole) {
-          assignedRole = parsedRole;
-          if (parsedRole === 'head') {
-            assignedHeadUnit = assignData.headUnit === 'av_head' ? 'av_head' : 'media_head';
-          }
-          if (typeof assignData.title === 'string' && assignData.title.trim()) {
-            assignedTitle = assignData.title.trim();
-          }
-          if (typeof assignData.department === 'string' && assignData.department.trim()) {
-            assignedDepartment = assignData.department.trim();
-          }
-        }
-      }
-    } catch {
-      // Ignore if roleAssignments rules are not deployed yet; default safely to 'user'
-    }
-
     const newDoc = stripUndefined({
       uid: params.uid,
-      email: cleanEmail,
-      displayName: params.displayName || cleanEmail.split('@')[0],
+      email: emailKey,
+      displayName: params.displayName?.trim() || emailKey.split('@')[0],
       photoURL: params.photoURL || '',
-      role: assignedRole,
-      headUnit: assignedHeadUnit,
-      title: assignedTitle,
-      department: assignedDepartment,
+      role: 'user' as UserRole,
       createdAt: serverTimestamp(),
       lastLoginAt: serverTimestamp(),
     });
@@ -262,61 +264,59 @@ export async function ensureUserProfileDocument(params: {
       handleFirestoreError(error, OperationType.CREATE, path);
     }
     return {
+      email: emailKey,
       uid: params.uid,
-      email: cleanEmail,
       displayName: newDoc.displayName,
       photoURL: newDoc.photoURL,
-      role: assignedRole,
-      headUnit: assignedHeadUnit,
-      title: assignedTitle,
-      department: assignedDepartment,
+      role: 'user',
     };
   }
 
   const existing = userSnap.data() as Record<string, unknown>;
-  const existingDisplayName =
-    typeof existing.displayName === 'string' && existing.displayName.trim()
-      ? existing.displayName
-      : typeof existing.name === 'string' && existing.name.trim()
-      ? existing.name
-      : '';
+  const parsed = parseUserProfileDoc(emailKey, existing);
+  const nextPhotoURL = params.photoURL ?? parsed.photoURL;
 
-  const nextDisplayName = params.displayName?.trim() || existingDisplayName || cleanEmail.split('@')[0];
-  const nextPhotoURL = params.photoURL ?? (typeof existing.photoURL === 'string' ? existing.photoURL : '');
+  const updatePayload: Record<string, unknown> = {
+    uid: params.uid,
+    photoURL: nextPhotoURL,
+    lastLoginAt: serverTimestamp(),
+  };
+
+  // Fill displayName only if the existing doc has no displayName yet (never touch role/headDepartment)
+  const hasExistingDisplayName =
+    (typeof existing.displayName === 'string' && existing.displayName.trim().length > 0) ||
+    (typeof existing.name === 'string' && existing.name.trim().length > 0);
+  if (!hasExistingDisplayName && params.displayName?.trim()) {
+    updatePayload.displayName = params.displayName.trim();
+  }
 
   try {
-    await updateDoc(userRef, {
-      displayName: nextDisplayName,
-      photoURL: nextPhotoURL,
-      lastLoginAt: serverTimestamp(),
-    });
+    await updateDoc(userRef, updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
-  const normalizedRole = normalizeFirestoreRole(existing.role) ?? 'user';
   return {
+    ...parsed,
     uid: params.uid,
-    email: typeof existing.email === 'string' ? existing.email.trim().toLowerCase() : cleanEmail,
-    displayName: nextDisplayName,
     photoURL: nextPhotoURL,
-    role: normalizedRole,
-    headUnit: existing.headUnit === 'av_head' || existing.headUnit === 'media_head' ? existing.headUnit : undefined,
-    title: typeof existing.title === 'string' ? existing.title : undefined,
-    department: typeof existing.department === 'string' ? existing.department : undefined,
+    displayName:
+      !hasExistingDisplayName && params.displayName?.trim()
+        ? params.displayName.trim()
+        : parsed.displayName,
   };
 }
 
 /**
- * Real-time listener on `users/{uid}` that reads `role` directly from Firestore
- * and normalizes it with `.trim().toLowerCase()`.
+ * Real-time listener on `doc(db, 'users', email.trim().toLowerCase())`.
  */
 export function subscribeUserProfile(
-  uid: string,
+  email: string,
   onData: (profile: FirestoreUserProfile | null) => void,
   onError: (error: unknown) => void
 ): Unsubscribe {
-  const userRef = doc(db, FIRESTORE_PATHS.users, uid);
+  const emailKey = normalizeEmailKey(email);
+  const userRef = doc(db, FIRESTORE_PATHS.users, emailKey);
   return onSnapshot(
     userRef,
     (snap) => {
@@ -324,27 +324,7 @@ export function subscribeUserProfile(
         onData(null);
         return;
       }
-      const data = snap.data() as Record<string, unknown>;
-      const normalizedRole = normalizeFirestoreRole(data.role);
-      const displayName =
-        typeof data.displayName === 'string' && data.displayName.trim()
-          ? data.displayName
-          : typeof data.name === 'string' && data.name.trim()
-          ? data.name
-          : '';
-      onData({
-        uid,
-        email: typeof data.email === 'string' ? data.email.trim().toLowerCase() : '',
-        displayName,
-        photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
-        role: normalizedRole ?? 'user',
-        headUnit:
-          data.headUnit === 'av_head' || data.headUnit === 'media_head'
-            ? data.headUnit
-            : undefined,
-        title: typeof data.title === 'string' ? data.title : undefined,
-        department: typeof data.department === 'string' ? data.department : undefined,
-      });
+      onData(parseUserProfileDoc(emailKey, snap.data() as Record<string, unknown>));
     },
     (error) => {
       onError(error);
@@ -352,14 +332,154 @@ export function subscribeUserProfile(
   );
 }
 
+const ROLE_SORT_ORDER: Record<UserRole, number> = {
+  admin: 0,
+  head: 1,
+  staff: 2,
+  user: 3,
+};
+
+/**
+ * Real-time listener on `collection(db, 'users')` for Admin role management.
+ * Filters strictly to email-keyed `@srinan.ac.th` documents (`users/{emailKey}`).
+ */
+export function subscribeAllUsers(
+  onData: (users: FirestoreUserProfile[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, FIRESTORE_PATHS.users), limit(500));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const users = snapshot.docs
+        .filter((d) => isAllowedEmail(d.id))
+        .map((d) => parseUserProfileDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => {
+          const orderDiff = ROLE_SORT_ORDER[a.role] - ROLE_SORT_ORDER[b.role];
+          if (orderDiff !== 0) return orderDiff;
+          return a.email.localeCompare(b.email);
+        });
+      onData(users);
+    },
+    (error) => {
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.LIST, FIRESTORE_PATHS.users);
+      }
+    }
+  );
+}
+
+/**
+ * Creates or updates a user's permission directly at `doc(db, 'users', emailKey)`.
+ * - Enforces lowercase email as Document ID (never addDoc).
+ * - Enforces standard lowercase `role`: 'admin' | 'staff' | 'head' | 'user'.
+ * - Stores Head sub-department separately in `headDepartment` (cleared when role !== 'head').
+ */
+export async function upsertUserRoleInFirestore(params: {
+  email: string;
+  displayName: string;
+  title?: string;
+  department?: string;
+  role: UserRole;
+  headDepartment?: HeadUnit;
+}): Promise<void> {
+  const emailKey = normalizeEmailKey(params.email);
+  if (!isAllowedEmail(emailKey)) {
+    throw new Error(UNAUTHORIZED_EMAIL_MESSAGE);
+  }
+  const normalizedRole = normalizeFirestoreRole(params.role) ?? 'user';
+  const normalizedHeadDept: HeadUnit | undefined =
+    normalizedRole === 'head' ? params.headDepartment || 'media_head' : undefined;
+
+  const userRef = doc(db, FIRESTORE_PATHS.users, emailKey);
+  const path = `${FIRESTORE_PATHS.users}/${emailKey}`;
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  const cleanDisplayName = params.displayName.trim() || emailKey.split('@')[0];
+  const cleanTitle = params.title?.trim() || '';
+  const cleanDepartment = params.department?.trim() || 'ศูนย์พัฒนาสื่อ นวัตกรรมฯ';
+
+  if (existingSnap.exists()) {
+    try {
+      await updateDoc(userRef, {
+        email: emailKey,
+        displayName: cleanDisplayName,
+        title: cleanTitle,
+        department: cleanDepartment,
+        role: normalizedRole,
+        headDepartment: normalizedHeadDept ?? deleteField(),
+        headUnit: deleteField(),
+        subRole: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+    return;
+  }
+
+  const newDoc = stripUndefined({
+    email: emailKey,
+    displayName: cleanDisplayName,
+    photoURL: '',
+    title: cleanTitle,
+    department: cleanDepartment,
+    role: normalizedRole,
+    headDepartment: normalizedHeadDept,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(userRef, newDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/**
+ * Deletes a user permission document directly at `doc(db, 'users', emailKey)`.
+ */
+export async function deleteUserRoleFromFirestore(email: string): Promise<void> {
+  const emailKey = normalizeEmailKey(email);
+  const path = `${FIRESTORE_PATHS.users}/${emailKey}`;
+  try {
+    await deleteDoc(doc(db, FIRESTORE_PATHS.users, emailKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function saveSystemSettingsToFirestore(settings: SystemSettings): Promise<void> {
   const sanitizedSettings: SystemSettings = {
-    ...settings,
+    schoolName: settings.schoolName,
+    centerName: settings.centerName,
+    logoDataUrl: settings.logoDataUrl || '',
     landingHeroImageUrl:
       settings.landingHeroImageUrl && isSafeImageUrl(settings.landingHeroImageUrl)
         ? settings.landingHeroImageUrl.trim()
         : '',
-    authorizedAccounts: deduplicateAuthorizedAccounts(settings.authorizedAccounts),
+    activeAcademicYear: settings.activeAcademicYear,
+    academicYears: settings.academicYears,
+    workingHoursStart: settings.workingHoursStart,
+    workingHoursEnd: settings.workingHoursEnd,
+    afterHoursWarningText: settings.afterHoursWarningText,
+    equipmentTermsText: settings.equipmentTermsText,
+    studioNoticeText: settings.studioNoticeText,
+    staffOfficerName: settings.staffOfficerName,
+    staffOfficerTitle: settings.staffOfficerTitle,
+    mediaHeadName: settings.mediaHeadName,
+    mediaHeadTitle: settings.mediaHeadTitle,
+    avHeadName: settings.avHeadName,
+    avHeadTitle: settings.avHeadTitle,
   };
 
   try {
@@ -377,123 +497,6 @@ export async function saveSystemSettingsToFirestore(settings: SystemSettings): P
   } catch (error) {
     console.warn('Could not sync settings/public (check Firestore rules for settings/public):', error);
   }
-}
-
-/**
- * Immediately synchronizes an Admin-assigned email role to:
- * 1. `roleAssignments/{cleanEmail}` (applies automatically on future first logins)
- * 2. Every existing `users/{uid}` document matching that email (applies live in real-time)
- */
-export async function syncRoleAssignmentToFirestore(
-  account: AuthorizedAccount
-): Promise<{
-  updatedUserDocs: number;
-  roleAssignmentSynced: boolean;
-  userSyncPermissionDenied: boolean;
-}> {
-  const cleanEmail = account.email.trim().toLowerCase();
-  const normalizedRole = normalizeFirestoreRole(account.role) ?? 'user';
-  const normalizedHeadUnit: HeadUnit | undefined =
-    normalizedRole === 'head' ? account.headUnit || 'media_head' : undefined;
-
-  let roleAssignmentSynced = false;
-  try {
-    await setDoc(
-      doc(db, FIRESTORE_PATHS.roleAssignments, cleanEmail),
-      stripUndefined({
-        email: cleanEmail,
-        name: account.name.trim(),
-        title: account.title.trim(),
-        department: account.department.trim(),
-        role: normalizedRole,
-        headUnit: normalizedHeadUnit,
-        updatedAt: serverTimestamp(),
-      })
-    );
-    roleAssignmentSynced = true;
-  } catch (error) {
-    console.warn('Could not write roleAssignments doc (check Firestore rules):', error);
-  }
-
-  let updatedUserDocs = 0;
-  let userSyncPermissionDenied = false;
-  try {
-    const usersQuery = query(
-      collection(db, FIRESTORE_PATHS.users),
-      where('email', '==', cleanEmail),
-      limit(10)
-    );
-    const snap = await getDocs(usersQuery);
-    for (const userDoc of snap.docs) {
-      await updateDoc(userDoc.ref, {
-        role: normalizedRole,
-        headUnit: normalizedHeadUnit ?? deleteField(),
-        title: account.title.trim(),
-        department: account.department.trim(),
-        updatedAt: serverTimestamp(),
-      });
-      updatedUserDocs += 1;
-    }
-  } catch (error) {
-    if (isPermissionError(error)) {
-      userSyncPermissionDenied = true;
-      console.warn(
-        `Could not update users collection for ${cleanEmail} (update firestore.rules to allow Admin users read/update):`,
-        error
-      );
-    } else {
-      handleFirestoreError(error, OperationType.UPDATE, `${FIRESTORE_PATHS.users}?email=${cleanEmail}`);
-    }
-  }
-
-  return { updatedUserDocs, roleAssignmentSynced, userSyncPermissionDenied };
-}
-
-/**
- * Removes an email's role assignment from `roleAssignments/{cleanEmail}` and
- * immediately resets matching `users/{uid}` documents back to `'user'`.
- */
-export async function removeRoleAssignmentFromFirestore(
-  email: string
-): Promise<{ downgradedUserDocs: number; userSyncPermissionDenied: boolean }> {
-  const cleanEmail = email.trim().toLowerCase();
-
-  try {
-    await deleteDoc(doc(db, FIRESTORE_PATHS.roleAssignments, cleanEmail));
-  } catch (error) {
-    console.warn('Could not delete roleAssignments doc (check Firestore rules):', error);
-  }
-
-  let downgradedUserDocs = 0;
-  let userSyncPermissionDenied = false;
-  try {
-    const usersQuery = query(
-      collection(db, FIRESTORE_PATHS.users),
-      where('email', '==', cleanEmail),
-      limit(10)
-    );
-    const snap = await getDocs(usersQuery);
-    for (const userDoc of snap.docs) {
-      await updateDoc(userDoc.ref, {
-        role: 'user',
-        headUnit: deleteField(),
-        updatedAt: serverTimestamp(),
-      });
-      downgradedUserDocs += 1;
-    }
-  } catch (error) {
-    if (isPermissionError(error)) {
-      userSyncPermissionDenied = true;
-      console.warn(
-        `Could not downgrade users collection for ${cleanEmail} (update firestore.rules to allow Admin users read/update):`,
-        error
-      );
-    } else {
-      handleFirestoreError(error, OperationType.UPDATE, `${FIRESTORE_PATHS.users}?email=${cleanEmail}`);
-    }
-  }
-
-  return { downgradedUserDocs, userSyncPermissionDenied };
 }
 
 export async function createRequestInFirestore(request: ServiceRequest): Promise<void> {

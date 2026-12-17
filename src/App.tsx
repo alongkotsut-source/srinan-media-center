@@ -28,29 +28,30 @@ import {
   createRequestInFirestore,
   deleteEquipmentFromFirestore,
   deleteRequestWithStockRestore,
+  deleteUserRoleFromFirestore,
   ensureUserProfileDocument,
   FIRESTORE_PATHS,
   isAllowedEmail,
   isPermissionError,
-  removeRoleAssignmentFromFirestore,
+  normalizeEmailKey,
   replaceRequestWithStockSync,
-  resolveFinalUserAccess,
+  resolveUserAccessFromDoc,
   saveSystemSettingsToFirestore,
+  subscribeAllUsers,
   subscribeEquipment,
   subscribePublicBranding,
   subscribeRequests,
   subscribeSystemSettings,
   subscribeUserProfile,
-  syncRoleAssignmentToFirestore,
   UNAUTHORIZED_EMAIL_MESSAGE,
   updateEquipmentInFirestore,
   updateRequestInFirestore,
   updateRequestWithStockTransaction,
+  upsertUserRoleInFirestore,
   type FirestoreUserProfile,
 } from './services/firestoreService';
 import { DEFAULT_SYSTEM_SETTINGS } from './data/defaultSettings';
 import type {
-  AuthorizedAccount,
   EquipmentItem,
   EquipmentRequest,
   HeadUnit,
@@ -152,9 +153,6 @@ function mergeSystemSettings(partial: Partial<SystemSettings> | null): SystemSet
     workingHoursEnd: partial.workingHoursEnd || DEFAULT_SYSTEM_SETTINGS.workingHoursEnd,
     afterHoursWarningText:
       partial.afterHoursWarningText || DEFAULT_SYSTEM_SETTINGS.afterHoursWarningText,
-    authorizedAccounts: Array.isArray(partial.authorizedAccounts)
-      ? partial.authorizedAccounts
-      : DEFAULT_SYSTEM_SETTINGS.authorizedAccounts,
   };
 }
 
@@ -185,11 +183,15 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [showLoginModal, setShowLoginModal] = useState(false);
 
-  // Firestore user profile (`users/{firebaseUser.uid}`) real-time state
+  // Firestore user profile (`users/{emailKey}`) real-time state
   const [userProfile, setUserProfile] = useState<FirestoreUserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState('');
   const [profileRetryTick, setProfileRetryTick] = useState(0);
+
+  // Admin real-time list of users from `collection(db, 'users')`
+  const [managedUsers, setManagedUsers] = useState<FirestoreUserProfile[]>([]);
+  const [usersLoadError, setUsersLoadError] = useState('');
 
   // Public pre-login branding (school logo & custom Landing Page hero image)
   const [publicBranding, setPublicBranding] = useState<Partial<PublicBrandingSettings> | null>(
@@ -289,7 +291,7 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // 2b. Ensure & subscribe in real-time to `users/{firebaseUser.uid}` (never overwrite existing role)
+  // 2b. Ensure & subscribe in real-time to `doc(db, 'users', emailKey)` (never overwrite existing role)
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAllowedEmail(firebaseUser.email)) {
       setUserProfile(null);
@@ -300,26 +302,27 @@ export default function App() {
     let cancelled = false;
     let unsubProfile: (() => void) | null = null;
     const uid = firebaseUser.uid;
-    const email = (firebaseUser.email || '').trim().toLowerCase();
+    const emailKey = normalizeEmailKey(firebaseUser.email);
 
     setProfileLoading(true);
     setProfileError('');
 
     const initAndSubscribe = async () => {
       try {
-        // 1. Always check getDoc(doc(db, 'users', uid)) first:
-        //    - Only creates role: 'user' if !userSnap.exists()
-        //    - If exists, updates ONLY displayName/photoURL/lastLoginAt via updateDoc (never touches role)
+        // 1. Always read `doc(db, 'users', emailKey)` first:
+        //    - If document already exists (e.g. Admin pre-assigned role), immediately use its role
+        //      and update ONLY uid, photoURL, lastLoginAt (never overwriting role or headDepartment)
+        //    - Only if !exists(), create with role: 'user'
         const ensured = await ensureUserProfileDocument({
           uid,
-          email,
+          email: emailKey,
           displayName: firebaseUser.displayName,
           photoURL: firebaseUser.photoURL,
         });
         if (!cancelled) {
           setUserProfile(ensured);
-          if (ensured.headUnit) {
-            setHeadUnit(ensured.headUnit);
+          if (ensured.headDepartment) {
+            setHeadUnit(ensured.headDepartment);
           }
           setProfileLoading(false);
         }
@@ -329,7 +332,7 @@ export default function App() {
         if (!cancelled) {
           setProfileError(
             isPermissionError(err)
-              ? `ไม่สามารถอ่านหรือบันทึกโปรไฟล์สิทธิ์ผู้ใช้ที่ users/${uid} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
+              ? `ไม่สามารถอ่านหรือบันทึกโปรไฟล์สิทธิ์ผู้ใช้ที่ users/${emailKey} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
               : `เกิดข้อผิดพลาดในการโหลดโปรไฟล์สิทธิ์ผู้ใช้จาก Firestore: ${errMsg}`
           );
           setProfileLoading(false);
@@ -338,31 +341,29 @@ export default function App() {
 
       if (cancelled) return;
 
-      // 2. Real-time onSnapshot listener on doc(db, 'users', uid)
+      // 2. Real-time onSnapshot listener on doc(db, 'users', emailKey)
       unsubProfile = subscribeUserProfile(
-        uid,
+        emailKey,
         (profile) => {
           if (cancelled) return;
-          if (profile) {
-            setUserProfile(profile);
-            if (profile.headUnit) {
-              setHeadUnit(profile.headUnit);
-            }
-            setProfileError('');
+          setUserProfile(profile);
+          if (profile?.headDepartment) {
+            setHeadUnit(profile.headDepartment);
           }
+          setProfileError('');
           setProfileLoading(false);
         },
         (err) => {
           const info = buildFirestoreErrorInfo(
             err,
             OperationType.GET,
-            `${FIRESTORE_PATHS.users}/${uid}`
+            `${FIRESTORE_PATHS.users}/${emailKey}`
           );
           console.error('Firestore User Profile Listener Error:', JSON.stringify(info));
           if (!cancelled) {
             setProfileError(
               isPermissionError(err)
-                ? `ไม่สามารถอ่านสิทธิ์ผู้ใช้จาก users/${uid} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
+                ? `ไม่สามารถอ่านสิทธิ์ผู้ใช้จาก users/${emailKey} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
                 : `เกิดข้อผิดพลาดในการซิงก์สิทธิ์ผู้ใช้แบบเรียลไทม์: ${info.error}`
             );
             setProfileLoading(false);
@@ -377,7 +378,7 @@ export default function App() {
       cancelled = true;
       if (unsubProfile) unsubProfile();
     };
-  }, [authReady, firebaseUser?.uid, profileRetryTick]);
+  }, [authReady, firebaseUser?.uid, firebaseUser?.email, profileRetryTick]);
 
   // 3. Subscribe to Cloud Firestore collections ONLY when authenticated with a valid @srinan.ac.th email
   useEffect(() => {
@@ -456,24 +457,50 @@ export default function App() {
     };
   }, [authReady, firebaseUser?.uid]);
 
-  // 4. Single authoritative role per account (Settings email assignment + Firestore `users/{uid}`)
+  // 4. Single authoritative role per account strictly from `doc(db, 'users', emailKey)`.
   //    Only real Admins can temporarily preview other roles; all other accounts are strictly locked to 1 role.
   const finalAccess = useMemo(
     () =>
-      resolveFinalUserAccess({
+      resolveUserAccessFromDoc({
         email: firebaseUser?.email,
-        userDocRole: userProfile?.role,
-        userDocHeadUnit: userProfile?.headUnit,
-        authorizedAccounts: settings.authorizedAccounts,
+        userDoc: userProfile,
       }),
-    [firebaseUser?.email, userProfile?.role, userProfile?.headUnit, settings.authorizedAccounts]
+    [firebaseUser?.email, userProfile]
   );
 
   const actualRole: UserRole = finalAccess.role;
   const role: UserRole = actualRole === 'admin' && viewAsRole ? viewAsRole : actualRole;
   const effectiveHeadUnit: HeadUnit =
-    actualRole === 'admin' ? headUnit : finalAccess.headUnit || headUnit;
+    actualRole === 'admin' ? headUnit : finalAccess.headDepartment || headUnit;
   const isAuthenticated = Boolean(firebaseUser && isAllowedEmail(firebaseUser.email));
+
+  // Subscribe to `collection(db, 'users')` in real-time for Admin Role Management (Section 3)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAllowedEmail(firebaseUser.email) || actualRole !== 'admin') {
+      setManagedUsers([]);
+      setUsersLoadError('');
+      return;
+    }
+
+    const unsubUsers = subscribeAllUsers(
+      (users) => {
+        setManagedUsers(users);
+        setUsersLoadError('');
+      },
+      (err) => {
+        console.error('Failed to subscribe to users collection:', err);
+        setUsersLoadError(
+          isPermissionError(err)
+            ? 'ไม่มีสิทธิ์อ่านคอลเลกชัน users จาก Firestore กรุณาอัปเดต Firestore Security Rules ให้รองรับการอ่าน users โดย Admin'
+            : 'ไม่สามารถโหลดรายชื่อสิทธิ์ผู้ใช้งานจาก Firestore ได้ชั่วคราว'
+        );
+      }
+    );
+
+    return () => {
+      unsubUsers();
+    };
+  }, [authReady, firebaseUser?.uid, firebaseUser?.email, actualRole]);
 
   // Clear preview role whenever account is not an actual Admin
   useEffect(() => {
@@ -482,12 +509,12 @@ export default function App() {
     }
   }, [actualRole, viewAsRole]);
 
-  // Keep headUnit synced with assigned unit for Head accounts
+  // Keep headUnit synced with assigned headDepartment for Head accounts
   useEffect(() => {
-    if (finalAccess.headUnit) {
-      setHeadUnit(finalAccess.headUnit);
+    if (finalAccess.headDepartment) {
+      setHeadUnit(finalAccess.headDepartment);
     }
-  }, [finalAccess.headUnit]);
+  }, [finalAccess.headDepartment]);
 
   // Merge public pre-login branding into landingSettings so custom Hero Image & Logo show before sign-in
   const landingSettings: SystemSettings = useMemo(() => {
@@ -530,7 +557,7 @@ export default function App() {
   }, [requests, selectedAcademicYear]);
 
   const currentUser: UserProfile = useMemo(() => {
-    const email = (firebaseUser?.email || '').trim().toLowerCase();
+    const email = normalizeEmailKey(firebaseUser?.email);
     if (!firebaseUser || !email || !isAllowedEmail(email)) {
       return {
         role: 'user',
@@ -540,22 +567,15 @@ export default function App() {
         email: '',
       };
     }
-    const matchedMeta = settings.authorizedAccounts.find(
-      (acc) => acc.email.trim().toLowerCase() === email
-    );
     return {
       role,
-      name:
-        userProfile?.displayName ||
-        matchedMeta?.name ||
-        firebaseUser.displayName ||
-        email.split('@')[0],
-      title: userProfile?.title || matchedMeta?.title || ROLE_LABELS[role],
-      department: userProfile?.department || matchedMeta?.department || '',
+      name: userProfile?.displayName || firebaseUser.displayName || email.split('@')[0],
+      title: userProfile?.title || ROLE_LABELS[role],
+      department: userProfile?.department || '',
       email,
       headUnit: role === 'head' ? effectiveHeadUnit : undefined,
     };
-  }, [firebaseUser, userProfile, settings.authorizedAccounts, role, effectiveHeadUnit]);
+  }, [firebaseUser, userProfile, role, effectiveHeadUnit]);
 
   // --- Firebase Authentication Handlers ---
   const handleGoogleSignIn = async () => {
@@ -972,48 +992,35 @@ export default function App() {
     }
   };
 
-  const handleSyncAccountRole = async (
-    nextSettings: SystemSettings,
-    account: AuthorizedAccount
-  ): Promise<boolean> => {
+  const handleUpsertUserRole = async (params: {
+    email: string;
+    displayName: string;
+    title?: string;
+    department?: string;
+    role: UserRole;
+    headDepartment?: HeadUnit;
+  }): Promise<boolean> => {
+    const emailKey = normalizeEmailKey(params.email);
     try {
-      await saveSystemSettingsToFirestore(nextSettings);
-      const syncResult = await syncRoleAssignmentToFirestore(account);
-      if (syncResult.updatedUserDocs > 0) {
-        showToast(
-          `อัปเดตสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} ลงในฐานข้อมูลผู้ใช้เรียบร้อยแล้ว (มีผลทันที)`
-        );
-      } else if (syncResult.userSyncPermissionDenied) {
-        showToast(
-          `บันทึกสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} ในระบบแล้ว (กรุณาอัปเดต Firestore Rules เพื่อให้ซิงก์ไปยังคอลเลกชัน users อัตโนมัติด้วย)`
-        );
-      } else {
-        showToast(
-          `บันทึกสิทธิ์ ${account.email} เป็น ${ROLE_LABELS[account.role]} แล้ว และจะมีผลทันทีเมื่อบัญชีนี้เข้าสู่ระบบ`
-        );
-      }
+      await upsertUserRoleInFirestore(params);
+      showToast(
+        `บันทึกสิทธิ์ ${emailKey} เป็น ${ROLE_LABELS[params.role]} ลงคอลเลกชัน users เรียบร้อยแล้ว`
+      );
       return true;
     } catch (error) {
-      handleFirestoreActionError('ไม่สามารถซิงก์สิทธิ์อีเมลไปยัง Firestore ได้', error);
+      handleFirestoreActionError('ไม่สามารถบันทึกสิทธิ์อีเมลลงคอลเลกชัน users ได้', error);
       return false;
     }
   };
 
-  const handleRemoveAccountRole = async (
-    nextSettings: SystemSettings,
-    removedEmail: string
-  ): Promise<boolean> => {
+  const handleDeleteUserRole = async (email: string): Promise<boolean> => {
+    const emailKey = normalizeEmailKey(email);
     try {
-      await saveSystemSettingsToFirestore(nextSettings);
-      const result = await removeRoleAssignmentFromFirestore(removedEmail);
-      if (result.downgradedUserDocs > 0) {
-        showToast(`ลบสิทธิ์พิเศษของ ${removedEmail} และปรับกลับเป็นผู้ใช้งานทั่วไปแล้ว`);
-      } else {
-        showToast(`ลบรายการสิทธิ์ของ ${removedEmail} ออกจากระบบแล้ว`);
-      }
+      await deleteUserRoleFromFirestore(emailKey);
+      showToast(`ลบเอกสารสิทธิ์ของ ${emailKey} ออกจากคอลเลกชัน users เรียบร้อยแล้ว`);
       return true;
     } catch (error) {
-      handleFirestoreActionError('ไม่สามารถลบสิทธิ์อีเมลออกจาก Firestore ได้', error);
+      handleFirestoreActionError('ไม่สามารถลบสิทธิ์อีเมลออกจากคอลเลกชัน users ได้', error);
       return false;
     }
   };
@@ -1673,9 +1680,11 @@ export default function App() {
               <SettingsView
                 settings={settings}
                 currentUserEmail={currentUser.email}
+                usersList={managedUsers}
+                usersLoadError={usersLoadError}
                 onSaveSettings={handleSaveSettings}
-                onSyncAccountRole={handleSyncAccountRole}
-                onRemoveAccountRole={handleRemoveAccountRole}
+                onUpsertUserRole={handleUpsertUserRole}
+                onDeleteUserRole={handleDeleteUserRole}
                 onClearAllOperationalData={handleClearAllOperationalData}
                 isClearingData={isClearingData}
               />

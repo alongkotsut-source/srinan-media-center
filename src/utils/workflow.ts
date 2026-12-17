@@ -719,16 +719,40 @@ export function formatTimeRange(startIso: string, endIso: string): string {
 }
 
 /**
- * Converts Thailand DD/MM/YYYY (BE) string to ISO YYYY-MM-DD string. Returns null if invalid.
+ * Converts Thailand DD/MM/YYYY (BE or AD), DD-MM-YYYY, DD.MM.YYYY, or ISO YYYY-MM-DD
+ * string to ISO YYYY-MM-DD string. Returns null if invalid.
  */
 export function parseThaiDateToIso(thaiDate: string): string | null {
   const trimmed = thaiDate.trim();
-  const match = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!trimmed) return null;
+
+  // Support ISO YYYY-MM-DD if pasted directly
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoMatch) {
+    const rawYear = Number.parseInt(isoMatch[1], 10);
+    const month = Number.parseInt(isoMatch[2], 10);
+    const day = Number.parseInt(isoMatch[3], 10);
+    const yearAD = rawYear >= 2400 ? rawYear - 543 : rawYear;
+    if (month < 1 || month > 12 || day < 1 || day > 31 || yearAD < 1900 || yearAD > 2200) {
+      return null;
+    }
+    const testDate = new Date(yearAD, month - 1, day);
+    if (
+      testDate.getFullYear() !== yearAD ||
+      testDate.getMonth() !== month - 1 ||
+      testDate.getDate() !== day
+    ) {
+      return null;
+    }
+    return `${yearAD}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  const match = trimmed.match(/^(\d{1,2})[/.\-\s](\d{1,2})[/.\-\s](\d{4})$/);
   if (!match) return null;
   const day = Number.parseInt(match[1], 10);
   const month = Number.parseInt(match[2], 10);
-  const yearBE = Number.parseInt(match[3], 10);
-  const yearAD = yearBE >= 2400 ? yearBE - 543 : yearBE;
+  const yearInput = Number.parseInt(match[3], 10);
+  const yearAD = yearInput >= 2400 ? yearInput - 543 : yearInput;
   if (month < 1 || month > 12 || day < 1 || day > 31 || yearAD < 1900 || yearAD > 2200) {
     return null;
   }
@@ -741,6 +765,35 @@ export function parseThaiDateToIso(thaiDate: string): string | null {
     return null;
   }
   return `${yearAD}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * Parses 24-hour typed time such as "08:30", "8:30", "16.45", or "0830" into padded HH & mm.
+ */
+export function parseTypedTime24h(raw: string): { hour: string; minute: string } | null {
+  const cleaned = raw.trim().replace(/\s*น\.?$/, '');
+  if (!cleaned) return null;
+  let hourNum: number;
+  let minuteNum: number;
+
+  const colonMatch = cleaned.match(/^(\d{1,2})[:.](\d{1,2})$/);
+  if (colonMatch) {
+    hourNum = Number.parseInt(colonMatch[1], 10);
+    minuteNum = Number.parseInt(colonMatch[2], 10);
+  } else if (/^\d{4}$/.test(cleaned)) {
+    hourNum = Number.parseInt(cleaned.slice(0, 2), 10);
+    minuteNum = Number.parseInt(cleaned.slice(2, 4), 10);
+  } else {
+    return null;
+  }
+
+  if (hourNum < 0 || hourNum > 23 || minuteNum < 0 || minuteNum > 59) {
+    return null;
+  }
+  return {
+    hour: String(hourNum).padStart(2, '0'),
+    minute: String(minuteNum).padStart(2, '0'),
+  };
 }
 
 export function toDateKey(date: Date): string {
@@ -1134,6 +1187,10 @@ export function isAllowedEmail(email: string | null | undefined): boolean {
   );
 }
 
+export function normalizeEmailKey(email: string | null | undefined): string {
+  return (email ?? '').trim().toLowerCase();
+}
+
 export function normalizeFirestoreRole(rawRole: unknown): UserRole | null {
   if (typeof rawRole !== 'string') return null;
   const cleaned = rawRole.trim().toLowerCase();
@@ -1143,24 +1200,43 @@ export function normalizeFirestoreRole(rawRole: unknown): UserRole | null {
   return null;
 }
 
-export function resolveEffectiveRole(
-  email: string | null | undefined,
-  authorizedAccounts: AuthorizedAccount[]
-): { role: UserRole; headUnit?: HeadUnit; account: AuthorizedAccount | null } {
-  if (!isAllowedEmail(email)) {
-    return { role: 'user', account: null };
+export function normalizeHeadDepartment(raw: unknown): HeadUnit | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === 'av_head' || cleaned.includes('โสต') || cleaned === 'av') {
+    return 'av_head';
   }
-  const clean = (email ?? '').trim().toLowerCase();
-  const matched =
-    authorizedAccounts.find((acc) => acc.email.trim().toLowerCase() === clean) ?? null;
-  if (matched) {
-    return {
-      role: matched.role,
-      headUnit: matched.headUnit,
-      account: matched,
-    };
+  if (cleaned === 'media_head' || cleaned.includes('สื่อ') || cleaned === 'media') {
+    return 'media_head';
   }
-  return { role: 'user', account: null };
+  return undefined;
+}
+
+/**
+ * Resolves the single authoritative role & headDepartment strictly from `users/{emailKey}`.
+ * Non-@srinan.ac.th emails always resolve to `'user'`.
+ */
+export function resolveUserAccessFromDoc(params: {
+  email: string | null | undefined;
+  userDoc?: {
+    role?: unknown;
+    headDepartment?: unknown;
+    subRole?: unknown;
+    headUnit?: unknown;
+  } | null;
+}): { role: UserRole; headDepartment?: HeadUnit } {
+  if (!isAllowedEmail(params.email)) {
+    return { role: 'user' };
+  }
+  const role = normalizeFirestoreRole(params.userDoc?.role) ?? 'user';
+  if (role !== 'head') {
+    return { role };
+  }
+  const headDepartment =
+    normalizeHeadDepartment(
+      params.userDoc?.headDepartment ?? params.userDoc?.subRole ?? params.userDoc?.headUnit
+    ) ?? 'media_head';
+  return { role: 'head', headDepartment };
 }
 
 /**
@@ -1182,6 +1258,26 @@ export function isSafeImageUrl(rawUrl: string | null | undefined): boolean {
   }
 }
 
+export function resolveEffectiveRole(
+  email: string | null | undefined,
+  authorizedAccounts: AuthorizedAccount[]
+): { role: UserRole; headUnit?: HeadUnit; account: AuthorizedAccount | null } {
+  if (!isAllowedEmail(email)) {
+    return { role: 'user', account: null };
+  }
+  const clean = normalizeEmailKey(email);
+  const matched =
+    authorizedAccounts.find((acc) => normalizeEmailKey(acc.email) === clean) ?? null;
+  if (matched) {
+    return {
+      role: matched.role,
+      headUnit: matched.headUnit,
+      account: matched,
+    };
+  }
+  return { role: 'user', account: null };
+}
+
 /**
  * Enforces strict 1-email = 1-role uniqueness (case-insensitive), keeping the first entry per email.
  */
@@ -1191,7 +1287,7 @@ export function deduplicateAuthorizedAccounts(
   const seen = new Set<string>();
   const result: AuthorizedAccount[] = [];
   for (const acc of accounts) {
-    const cleanEmail = acc.email.trim().toLowerCase();
+    const cleanEmail = normalizeEmailKey(acc.email);
     if (!cleanEmail || seen.has(cleanEmail)) continue;
     seen.add(cleanEmail);
     result.push({
@@ -1203,39 +1299,5 @@ export function deduplicateAuthorizedAccounts(
   return result;
 }
 
-/**
- * Resolves the single authoritative role & headUnit for an authenticated @srinan.ac.th account:
- * - If Admin explicitly configured this email in Settings (`authorizedAccounts`), use that single role.
- * - Otherwise, preserve the role stored in `users/{uid}` (e.g., an Admin promoted in Firebase Console).
- */
-export function resolveFinalUserAccess(params: {
-  email: string | null | undefined;
-  userDocRole?: UserRole | null;
-  userDocHeadUnit?: HeadUnit;
-  authorizedAccounts: AuthorizedAccount[];
-}): { role: UserRole; headUnit?: HeadUnit; matchedAccount: AuthorizedAccount | null } {
-  if (!isAllowedEmail(params.email)) {
-    return { role: 'user', matchedAccount: null };
-  }
-  const cleanEmail = (params.email ?? '').trim().toLowerCase();
-  const matched =
-    params.authorizedAccounts.find((acc) => acc.email.trim().toLowerCase() === cleanEmail) ?? null;
-
-  if (matched) {
-    const normalizedRole = normalizeFirestoreRole(matched.role) ?? 'user';
-    return {
-      role: normalizedRole,
-      headUnit: normalizedRole === 'head' ? matched.headUnit || 'media_head' : undefined,
-      matchedAccount: matched,
-    };
-  }
-
-  const docRole = normalizeFirestoreRole(params.userDocRole) ?? 'user';
-  return {
-    role: docRole,
-    headUnit: docRole === 'head' ? params.userDocHeadUnit || 'media_head' : undefined,
-    matchedAccount: null,
-  };
-}
 
 

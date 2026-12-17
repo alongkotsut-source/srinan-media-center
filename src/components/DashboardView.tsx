@@ -38,6 +38,7 @@ import {
   isEquipmentOverdue,
   isRequestCompletedOrPast,
   isWeekendOrHoliday,
+  parseThaiDateToIso,
   THAI_MONTHS_FULL,
   toDateKey,
 } from '../utils/workflow';
@@ -86,10 +87,17 @@ export function DashboardView({
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
+  const [jumpDateInput, setJumpDateInput] = useState(() => formatThaiDate(todayKey));
+  const [jumpDateError, setJumpDateError] = useState(false);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('studio');
   const [dismissedByAccount, setDismissedByAccount] = useState<Record<string, string[]>>(() =>
     loadDismissedMap()
   );
+
+  useEffect(() => {
+    setJumpDateInput(formatThaiDate(selectedDateKey));
+    setJumpDateError(false);
+  }, [selectedDateKey]);
 
   useEffect(() => {
     try {
@@ -233,6 +241,21 @@ export function DashboardView({
     setViewYear(today.getFullYear());
     setViewMonth(today.getMonth());
     setSelectedDateKey(todayKey);
+    setJumpDateError(false);
+  };
+
+  const handleJumpDateInputChange = (raw: string) => {
+    setJumpDateInput(raw);
+    const iso = parseThaiDateToIso(raw);
+    if (iso) {
+      const [yStr, mStr] = iso.split('-');
+      setViewYear(Number.parseInt(yStr, 10));
+      setViewMonth(Number.parseInt(mStr, 10) - 1);
+      setSelectedDateKey(iso);
+      setJumpDateError(false);
+    } else {
+      setJumpDateError(raw.trim().length > 0);
+    }
   };
 
   const yearLabel =
@@ -587,33 +610,61 @@ export function DashboardView({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleJumpToday}
-                className="px-3 py-1.5 text-xs font-medium text-[#0F294A] bg-white hover:bg-slate-100 border border-slate-200 rounded-md cursor-pointer"
-              >
-                วันนี้
-              </button>
-              <button
-                type="button"
-                onClick={handlePrevMonth}
-                aria-label="เดือนก่อนหน้า"
-                className="p-1.5 text-slate-700 hover:text-[#0F294A] hover:bg-white rounded-md cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="font-display text-sm font-semibold text-[#0F294A] min-w-[138px] text-center tabular-nums">
-                {THAI_MONTHS_FULL[viewMonth]} {viewYear + 543}
-              </span>
-              <button
-                type="button"
-                onClick={handleNextMonth}
-                aria-label="เดือนถัดไป"
-                className="p-1.5 text-slate-700 hover:text-[#0F294A] hover:bg-white rounded-md cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="dashboard-jump-date" className="text-xs text-slate-500 shrink-0">
+                  ไปที่วันที่:
+                </label>
+                <input
+                  id="dashboard-jump-date"
+                  type="text"
+                  inputMode="numeric"
+                  value={jumpDateInput}
+                  onChange={(e) => handleJumpDateInputChange(e.target.value)}
+                  onBlur={() => {
+                    if (jumpDateError) {
+                      setJumpDateInput(formatThaiDate(selectedDateKey));
+                      setJumpDateError(false);
+                    }
+                  }}
+                  placeholder="วว/ดด/ปปปป"
+                  aria-label="พิมพ์วันเดือนปีเพื่อไปยังวันที่ในปฏิทิน (วว/ดด/ปปปป)"
+                  className={`w-[116px] px-2.5 py-1.5 text-xs border rounded-lg tabular-nums focus:outline-none focus:ring-2 ${
+                    jumpDateError
+                      ? 'border-red-400 focus:ring-red-400 bg-red-50/40'
+                      : 'border-slate-200 focus:ring-[#1D63B8] bg-white'
+                  }`}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleJumpToday}
+                  className="px-3 py-1.5 text-xs font-medium text-[#0F294A] bg-white hover:bg-slate-100 border border-slate-200 rounded-md cursor-pointer"
+                >
+                  วันนี้
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrevMonth}
+                  aria-label="เดือนก่อนหน้า"
+                  className="p-1.5 text-slate-700 hover:text-[#0F294A] hover:bg-white rounded-md cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="font-display text-sm font-semibold text-[#0F294A] min-w-[138px] text-center tabular-nums">
+                  {THAI_MONTHS_FULL[viewMonth]} {viewYear + 543}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleNextMonth}
+                  aria-label="เดือนถัดไป"
+                  className="p-1.5 text-slate-700 hover:text-[#0F294A] hover:bg-white rounded-md cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 

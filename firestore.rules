@@ -15,26 +15,18 @@ service cloud.firestore {
     }
 
     function hasUserDoc() {
-      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
-    }
-
-    function assignedEmailRole() {
-      return isSchoolEmail()
-        && exists(/databases/$(database)/documents/roleAssignments/$(userEmail()))
-        && get(/databases/$(database)/documents/roleAssignments/$(userEmail())).data.role is string
-        ? get(/databases/$(database)/documents/roleAssignments/$(userEmail())).data.role.trim().lower()
-        : '';
-    }
-
-    function docUserRole() {
-      return hasUserDoc()
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role is string
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role.trim().lower()
-        : 'user';
+      return isSchoolEmail() && exists(/databases/$(database)/documents/users/$(userEmail()));
     }
 
     function userRole() {
-      return assignedEmailRole() != '' ? assignedEmailRole() : docUserRole();
+      return hasUserDoc()
+        && get(/databases/$(database)/documents/users/$(userEmail())).data.role is string
+        ? get(/databases/$(database)/documents/users/$(userEmail())).data.role.trim().lower()
+        : 'user';
+    }
+
+    function isValidRole(r) {
+      return r is string && r in ['admin', 'staff', 'head', 'user'];
     }
 
     function isAdmin() {
@@ -67,30 +59,29 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Admin-configured Email Role Assignments (1 email = 1 role; readable by Admin or owner email)
-    match /roleAssignments/{emailKey} {
-      allow read: if isAuthorizedSchoolUser() && (userEmail() == emailKey || isAdmin());
-      allow write: if isAdmin();
-    }
+    // User Profiles & Roles (Document ID = lowercase email, e.g. users/name@srinan.ac.th)
+    // - Only 4 standard lowercase roles: 'admin', 'staff', 'head', 'user'
+    // - Head sub-unit is stored separately in `headDepartment` (never mixed into `role`)
+    match /users/{emailKey} {
+      allow read: if isAuthorizedSchoolUser() && (emailKey == userEmail() || isStaffOrHigher());
 
-    function assignedRoleMatchesForNewUser() {
-      return assignedEmailRole() != ''
-        && request.resource.data.role is string
-        && request.resource.data.role.trim().lower() == assignedEmailRole();
-    }
-
-    // User Profiles (strictly @srinan.ac.th users; users can read/update own profile metadata without changing role)
-    match /users/{uid} {
-      allow read: if isAuthorizedSchoolUser() && (request.auth.uid == uid || isStaffOrHigher());
-      allow create: if isAuthorizedSchoolUser()
-        && request.auth.uid == uid
-        && (request.resource.data.role == 'user' || assignedRoleMatchesForNewUser());
-      allow update: if isAdmin()
+      allow create: if (isAdmin() && isValidRole(request.resource.data.role))
         || (
           isAuthorizedSchoolUser()
-          && request.auth.uid == uid
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'headUnit'])
+          && emailKey == userEmail()
+          && request.resource.data.role == 'user'
+          && !('headDepartment' in request.resource.data)
+          && !('subRole' in request.resource.data)
+          && !('headUnit' in request.resource.data)
         );
+
+      allow update: if (isAdmin() && isValidRole(request.resource.data.role))
+        || (
+          isAuthorizedSchoolUser()
+          && emailKey == userEmail()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'headDepartment', 'subRole', 'headUnit'])
+        );
+
       allow delete: if isAdmin();
     }
 

@@ -25,5 +25,4 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   mediaHeadTitle: 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ',
   avHeadName: '',
   avHeadTitle: 'หัวหน้างานโสตทัศนศึกษา',
-  authorizedAccounts: [],
 };

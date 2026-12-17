@@ -27,12 +27,15 @@ import {
   isRequestCompletedOrPast,
   isSafeImageUrl,
   isWeekendOrHoliday,
+  normalizeEmailKey,
   normalizeFirestoreRole,
+  normalizeHeadDepartment,
   paginateItems,
   parseThaiDateToIso,
+  parseTypedTime24h,
   resolveAccountByEmail,
   resolveEffectiveRole,
-  resolveFinalUserAccess,
+  resolveUserAccessFromDoc,
   stripUndefined,
   validateAcademicYear,
   validateEquipmentSelection,
@@ -666,61 +669,70 @@ test('deduplicateAuthorizedAccounts enforces strictly 1 email = 1 role', () => {
   assert.equal(deduped[1].headUnit, 'av_head');
 });
 
-test('resolveFinalUserAccess applies Settings email roles immediately while preserving console-assigned Admin roles', () => {
-  const settingsAccounts: AuthorizedAccount[] = [
-    {
-      id: 'acc-1',
-      email: 'staff.assigned@srinan.ac.th',
-      name: 'เจ้าหน้าที่',
-      title: 'เจ้าหน้าที่สื่อฯ',
-      role: 'staff',
-      department: 'ศูนย์สื่อฯ',
-    },
-    {
-      id: 'acc-2',
-      email: 'head.av@srinan.ac.th',
-      name: 'หัวหน้าโสตฯ',
-      title: 'หัวหน้างานโสตฯ',
-      role: 'head',
-      headUnit: 'av_head',
-      department: 'งานโสตฯ',
-    },
-  ];
+test('resolveUserAccessFromDoc reads standard 4 roles and headDepartment strictly from users/{emailKey}', () => {
+  assert.equal(normalizeEmailKey('  Admin.Test@SRINAN.AC.TH  '), 'admin.test@srinan.ac.th');
 
-  // Settings-assigned role works even when userDoc still has 'user'
-  const staffRes = resolveFinalUserAccess({
-    email: 'STAFF.ASSIGNED@SRINAN.AC.TH',
-    userDocRole: 'user',
-    authorizedAccounts: settingsAccounts,
+  // Pre-assigned admin doc
+  const adminRes = resolveUserAccessFromDoc({
+    email: 'Admin@SRINAN.AC.TH',
+    userDoc: { role: '  ADMIN ' },
   });
-  assert.equal(staffRes.role, 'staff');
-  assert.equal(staffRes.headUnit, undefined);
+  assert.equal(adminRes.role, 'admin');
+  assert.equal(adminRes.headDepartment, undefined);
 
-  // Settings-assigned head locks single headUnit
-  const headRes = resolveFinalUserAccess({
+  // Head doc with separate headDepartment field
+  const headAvRes = resolveUserAccessFromDoc({
     email: 'head.av@srinan.ac.th',
-    userDocRole: 'user',
-    authorizedAccounts: settingsAccounts,
+    userDoc: { role: 'head', headDepartment: 'av_head' },
   });
-  assert.equal(headRes.role, 'head');
-  assert.equal(headRes.headUnit, 'av_head');
+  assert.equal(headAvRes.role, 'head');
+  assert.equal(headAvRes.headDepartment, 'av_head');
 
-  // Admin set directly in Firestore Console (not listed in Settings) stays admin!
-  const consoleAdminRes = resolveFinalUserAccess({
-    email: 'console.admin@srinan.ac.th',
-    userDocRole: 'admin',
-    authorizedAccounts: settingsAccounts,
+  // Head doc with Thai subRole fallback
+  assert.equal(normalizeHeadDepartment('หัวหน้างานโสตทัศนศึกษา'), 'av_head');
+  assert.equal(normalizeHeadDepartment('หัวหน้างานศูนย์พัฒนาสื่อฯ'), 'media_head');
+
+  const headMediaRes = resolveUserAccessFromDoc({
+    email: 'head.media@srinan.ac.th',
+    userDoc: { role: 'head', subRole: 'media_head' },
   });
-  assert.equal(consoleAdminRes.role, 'admin');
+  assert.equal(headMediaRes.role, 'head');
+  assert.equal(headMediaRes.headDepartment, 'media_head');
 
-  // Unlisted regular @srinan.ac.th user gets 'user'
-  const regularRes = resolveFinalUserAccess({
+  // Missing doc defaults to 'user'
+  const newRes = resolveUserAccessFromDoc({
     email: 'student@srinan.ac.th',
-    userDocRole: 'user',
-    authorizedAccounts: settingsAccounts,
+    userDoc: null,
   });
-  assert.equal(regularRes.role, 'user');
+  assert.equal(newRes.role, 'user');
+
+  // External email is always downgraded to 'user'
+  const externalRes = resolveUserAccessFromDoc({
+    email: 'outsider@gmail.com',
+    userDoc: { role: 'admin' },
+  });
+  assert.equal(externalRes.role, 'user');
 });
+
+test('parseThaiDateToIso and parseTypedTime24h support flexible direct typing alongside calendar selection', () => {
+  // Buddhist Era & AD with /, -, ., and ISO
+  assert.equal(parseThaiDateToIso('17/12/2569'), '2026-12-17');
+  assert.equal(parseThaiDateToIso('5/1/2569'), '2026-01-05');
+  assert.equal(parseThaiDateToIso('17-12-2569'), '2026-12-17');
+  assert.equal(parseThaiDateToIso('17.12.2569'), '2026-12-17');
+  assert.equal(parseThaiDateToIso('17/12/2026'), '2026-12-17');
+  assert.equal(parseThaiDateToIso('2026-12-17'), '2026-12-17');
+  assert.equal(parseThaiDateToIso('31/02/2569'), null);
+
+  // 24-hour typed times
+  assert.deepEqual(parseTypedTime24h('08:30'), { hour: '08', minute: '30' });
+  assert.deepEqual(parseTypedTime24h('8:05'), { hour: '08', minute: '05' });
+  assert.deepEqual(parseTypedTime24h('16.45 น.'), { hour: '16', minute: '45' });
+  assert.deepEqual(parseTypedTime24h('1330'), { hour: '13', minute: '30' });
+  assert.equal(parseTypedTime24h('25:00'), null);
+  assert.equal(parseTypedTime24h('12:75'), null);
+});
+
 
 
 
