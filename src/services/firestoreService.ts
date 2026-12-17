@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -451,21 +452,39 @@ export async function deleteEquipmentFromFirestore(id: string): Promise<void> {
 }
 
 /**
- * Explicit one-time Admin initialization helper to populate a fresh Firestore database
- * with default settings and starter equipment catalog (never called automatically on mount).
+ * Admin cleanup helper: removes all documents in `requests` and `equipment`
+ * and resets `settings/system` to clean defaults (never deletes `users/{uid}`).
  */
-export async function initializeStarterCatalogInFirestore(
-  settings: SystemSettings,
-  equipment: EquipmentItem[]
-): Promise<void> {
+export async function clearAllOperationalDataInFirestore(
+  cleanSettings: SystemSettings
+): Promise<{ deletedRequests: number; deletedEquipment: number }> {
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'settings', 'system'), stripUndefined(settings));
-    for (const item of equipment) {
-      batch.set(doc(db, FIRESTORE_PATHS.equipment, item.id), stripUndefined(item));
+    const [reqSnap, equipSnap] = await Promise.all([
+      getDocs(collection(db, FIRESTORE_PATHS.requests)),
+      getDocs(collection(db, FIRESTORE_PATHS.equipment)),
+    ]);
+
+    const refsToDelete = [
+      ...reqSnap.docs.map((d) => d.ref),
+      ...equipSnap.docs.map((d) => d.ref),
+    ];
+
+    const BATCH_LIMIT = 400;
+    for (let i = 0; i < refsToDelete.length; i += BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      for (const ref of refsToDelete.slice(i, i + BATCH_LIMIT)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
     }
-    await batch.commit();
+
+    await setDoc(doc(db, 'settings', 'system'), stripUndefined(cleanSettings));
+
+    return {
+      deletedRequests: reqSnap.size,
+      deletedEquipment: equipSnap.size,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'batch:settings+equipment');
+    handleFirestoreError(error, OperationType.DELETE, 'batch:clear-operational-data');
   }
 }

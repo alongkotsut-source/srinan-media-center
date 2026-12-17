@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarDays,
   CheckCircle2,
   Clock,
-  Database,
   ImagePlus,
   Loader2,
   Plus,
@@ -25,19 +25,20 @@ import { SchoolCrest } from './SchoolCrest';
 interface SettingsViewProps {
   settings: SystemSettings;
   onSaveSettings: (next: SystemSettings) => void | Promise<void>;
-  onSeedStarterData: () => void | Promise<void>;
-  isSeedingData?: boolean;
+  onClearAllOperationalData: () => void | Promise<void>;
+  isClearingData?: boolean;
 }
 
 export function SettingsView({
   settings,
   onSaveSettings,
-  onSeedStarterData,
-  isSeedingData = false,
+  onClearAllOperationalData,
+  isClearingData = false,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<SystemSettings>(settings);
   const [newYearInput, setNewYearInput] = useState('');
   const [yearError, setYearError] = useState('');
+  const [confirmClearStep, setConfirmClearStep] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
@@ -189,7 +190,6 @@ export function SettingsView({
   };
 
   const handleRemoveAccount = (id: string) => {
-    if (draft.authorizedAccounts.length <= 1) return;
     const updated: SystemSettings = {
       ...draft,
       authorizedAccounts: draft.authorizedAccounts.filter((acc) => acc.id !== id),
@@ -509,48 +509,55 @@ export function SettingsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {draft.authorizedAccounts.map((acc) => (
-                  <tr key={acc.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3">
-                      <div className="font-semibold text-slate-900">{acc.name}</div>
-                      <div className="text-slate-500">
-                        {acc.title}
-                        {acc.role === 'head' && acc.headUnit
-                          ? ` · ${getHeadUnitLabel(acc.headUnit)}`
-                          : ''}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 font-medium text-[#0F294A] whitespace-nowrap">
-                      {acc.email}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <select
-                        aria-label={`เปลี่ยนสิทธิ์ของ ${acc.name}`}
-                        value={acc.role}
-                        onChange={(e) =>
-                          handleUpdateAccountRole(acc.id, e.target.value as UserRole)
-                        }
-                        className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
-                      >
-                        <option value="user">ผู้ใช้งานทั่วไป (User)</option>
-                        <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
-                        <option value="head">หัวหน้างานฯ (Head)</option>
-                        <option value="admin">ผู้ดูแลระบบ (Admin)</option>
-                      </select>
-                    </td>
-                    <td className="py-2.5 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveAccount(acc.id)}
-                        disabled={draft.authorizedAccounts.length <= 1}
-                        aria-label={`ลบบัญชี ${acc.name}`}
-                        className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                {draft.authorizedAccounts.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-6 px-4 text-center text-slate-500">
+                      ยังไม่มีข้อมูลตำแหน่งเพิ่มเติมในตาราง (สิทธิ์ผู้ใช้ถูกควบคุมจาก Collection users ใน Firestore)
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  draft.authorizedAccounts.map((acc) => (
+                    <tr key={acc.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3">
+                        <div className="font-semibold text-slate-900">{acc.name}</div>
+                        <div className="text-slate-500">
+                          {acc.title}
+                          {acc.role === 'head' && acc.headUnit
+                            ? ` · ${getHeadUnitLabel(acc.headUnit)}`
+                            : ''}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-medium text-[#0F294A] whitespace-nowrap">
+                        {acc.email}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <select
+                          aria-label={`เปลี่ยนสิทธิ์ของ ${acc.name}`}
+                          value={acc.role}
+                          onChange={(e) =>
+                            handleUpdateAccountRole(acc.id, e.target.value as UserRole)
+                          }
+                          className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                        >
+                          <option value="user">ผู้ใช้งานทั่วไป (User)</option>
+                          <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
+                          <option value="head">หัวหน้างานฯ (Head)</option>
+                          <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAccount(acc.id)}
+                          aria-label={`ลบบัญชี ${acc.name}`}
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -680,6 +687,7 @@ export function SettingsView({
                 type="text"
                 value={draft.staffOfficerName}
                 onChange={(e) => setDraft({ ...draft, staffOfficerName: e.target.value })}
+                placeholder="กรอกชื่อ-นามสกุลเจ้าหน้าที่สื่อและโสตฯ"
                 className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
               />
             </div>
@@ -705,6 +713,7 @@ export function SettingsView({
                 type="text"
                 value={draft.mediaHeadName}
                 onChange={(e) => setDraft({ ...draft, mediaHeadName: e.target.value })}
+                placeholder="กรอกชื่อ-นามสกุลหัวหน้างานศูนย์พัฒนาสื่อฯ"
                 className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
               />
             </div>
@@ -730,6 +739,7 @@ export function SettingsView({
                 type="text"
                 value={draft.avHeadName}
                 onChange={(e) => setDraft({ ...draft, avHeadName: e.target.value })}
+                placeholder="กรอกชื่อ-นามสกุลหัวหน้างานโสตทัศนศึกษา"
                 className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
               />
             </div>
@@ -748,25 +758,7 @@ export function SettingsView({
           </div>
         </section>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            disabled={isSeedingData}
-            onClick={onSeedStarterData}
-            className="px-4 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-sky-50 hover:text-[#1D63B8] disabled:opacity-60 border border-slate-300 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            {isSeedingData ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Database className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {isSeedingData
-                ? 'กำลังบันทึกข้อมูลตั้งต้น...'
-                : 'นำเข้าข้อมูลคลังอุปกรณ์ตั้งต้นเข้า Firestore'}
-            </span>
-          </button>
-
+        <div className="flex justify-end">
           <button
             type="submit"
             className="px-5 py-2.5 text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-2 cursor-pointer shadow-sm"
@@ -776,6 +768,73 @@ export function SettingsView({
           </button>
         </div>
       </form>
+
+      {/* Section 7: Database Cleanup (Admin Only) */}
+      <section className="bg-white border border-red-200 rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-6 py-4 bg-red-50/70 border-b border-red-100 flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+          <h2 className="font-display text-base font-semibold text-red-900">
+            7. ล้างข้อมูลในฐานข้อมูล Cloud Firestore (เริ่มต้นฐานข้อมูลใหม่)
+          </h2>
+        </div>
+
+        <div className="p-6 space-y-4">
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            ใช้สำหรับลบข้อมูลคำร้องทั้งหมด (<span className="font-mono text-xs">requests</span>),
+            รายการอุปกรณ์ทั้งหมด (<span className="font-mono text-xs">equipment</span>) และรีเซ็ตค่าตั้งต้น
+            (<span className="font-mono text-xs">settings/system</span>) ใน Cloud Firestore เพื่อเริ่มต้นใช้งานจริง
+            โดยจะไม่ลบบัญชีผู้ใช้และสิทธิ์ใน <span className="font-mono text-xs">users</span>
+          </p>
+
+          {!confirmClearStep ? (
+            <button
+              type="button"
+              onClick={() => setConfirmClearStep(true)}
+              className="px-4 py-2 text-xs sm:text-sm font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>ล้างข้อมูลคำร้อง อุปกรณ์ และค่าตั้งต้นใน Firestore</span>
+            </button>
+          ) : (
+            <div
+              role="alert"
+              className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-3"
+            >
+              <div className="text-xs sm:text-sm font-semibold text-red-900">
+                ยืนยันการล้างข้อมูลทั้งหมดใน Firestore? การดำเนินการนี้ไม่สามารถย้อนกลับได้
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={isClearingData}
+                  onClick={async () => {
+                    await onClearAllOperationalData();
+                    setConfirmClearStep(false);
+                  }}
+                  className="px-4 py-2 text-xs sm:text-sm font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {isClearingData ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isClearingData ? 'กำลังล้างข้อมูลใน Firestore...' : 'ยืนยันล้างข้อมูลทั้งหมด'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isClearingData}
+                  onClick={() => setConfirmClearStep(false)}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

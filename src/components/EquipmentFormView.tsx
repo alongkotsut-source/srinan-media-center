@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, Plus, Send, Trash2 } from 'lucide-react';
 import type {
-  DemoUserProfile,
   EquipmentItem,
   EquipmentRequest,
   RequestedEquipmentLine,
   RequesterType,
   SystemSettings,
+  UserProfile,
 } from '../types';
 import {
   calculateDurationDays,
@@ -19,7 +19,7 @@ import {
 import { ThaiDateTimeInput } from './ThaiDateTimeInput';
 
 interface EquipmentFormViewProps {
-  currentUser: DemoUserProfile;
+  currentUser: UserProfile;
   inventory: EquipmentItem[];
   settings: SystemSettings;
   onSubmit: (

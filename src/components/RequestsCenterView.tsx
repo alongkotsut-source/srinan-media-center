@@ -310,7 +310,8 @@ export function RequestsCenterView({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                หัวหน้างานศูนย์พัฒนาสื่อฯ ({settings.mediaHeadName})
+                หัวหน้างานศูนย์พัฒนาสื่อฯ
+                {settings.mediaHeadName ? ` (${settings.mediaHeadName})` : ''}
               </button>
               <button
                 type="button"
@@ -321,7 +322,8 @@ export function RequestsCenterView({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                หัวหน้างานโสตทัศนศึกษา ({settings.avHeadName})
+                หัวหน้างานโสตทัศนศึกษา
+                {settings.avHeadName ? ` (${settings.avHeadName})` : ''}
               </button>
             </div>
           )}
@@ -842,10 +844,12 @@ export function RequestsCenterView({
                             className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                           >
                             <option value="media_head">
-                              หัวหน้างานศูนย์พัฒนาสื่อฯ ({settings.mediaHeadName})
+                              หัวหน้างานศูนย์พัฒนาสื่อฯ
+                              {settings.mediaHeadName ? ` (${settings.mediaHeadName})` : ''}
                             </option>
                             <option value="av_head">
-                              หัวหน้างานโสตทัศนศึกษา ({settings.avHeadName})
+                              หัวหน้างานโสตทัศนศึกษา
+                              {settings.avHeadName ? ` (${settings.avHeadName})` : ''}
                             </option>
                           </select>
                         </div>
@@ -853,7 +857,8 @@ export function RequestsCenterView({
                         <div className="text-xs text-slate-600 flex items-center">
                           สายอนุมัติห้องสตูดิโอ:{' '}
                           <strong className="ml-1 text-[#0F294A]">
-                            หัวหน้างานศูนย์พัฒนาสื่อฯ ({settings.mediaHeadName})
+                            หัวหน้างานศูนย์พัฒนาสื่อฯ
+                            {settings.mediaHeadName ? ` (${settings.mediaHeadName})` : ''}
                           </strong>
                         </div>
                       )}

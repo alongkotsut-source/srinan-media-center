@@ -27,7 +27,7 @@ export type NavTab =
   | 'analytics'
   | 'settings';
 
-export interface DemoUserProfile {
+export interface UserProfile {
   email: string;
   name: string;
   role: UserRole;

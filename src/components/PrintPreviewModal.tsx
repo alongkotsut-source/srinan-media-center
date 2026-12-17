@@ -282,7 +282,13 @@ export function PrintPreviewModal({ request, settings, onClose }: PrintPreviewMo
               </div>
             </div>
             <div className="text-center space-y-0.5 pt-1">
-              <div>({request.staffReview?.reviewedBy || settings.staffOfficerName})</div>
+              <div>
+                (
+                {request.staffReview?.reviewedBy ||
+                  settings.staffOfficerName ||
+                  '........................................'}
+                )
+              </div>
               <div className="text-[11px] text-slate-600">{settings.staffOfficerTitle}</div>
             </div>
           </div>
@@ -302,7 +308,7 @@ export function PrintPreviewModal({ request, settings, onClose }: PrintPreviewMo
               </div>
             </div>
             <div className="text-center space-y-0.5 pt-1">
-              <div>({headName})</div>
+              <div>({headName || '........................................'})</div>
               <div className="text-[11px] text-slate-600">{headTitle}</div>
             </div>
           </div>
@@ -334,7 +340,13 @@ export function PrintPreviewModal({ request, settings, onClose }: PrintPreviewMo
             <div className="grid grid-cols-2 gap-6 pt-3">
               <div className="text-center space-y-1">
                 <div>ลงชื่อ ................................................ ผู้ตรวจรับคืน</div>
-                <div>({request.returnInfo?.staffCheckedBy || settings.staffOfficerName})</div>
+                <div>
+                  (
+                  {request.returnInfo?.staffCheckedBy ||
+                    settings.staffOfficerName ||
+                    '........................................'}
+                  )
+                </div>
                 <div className="text-[11.5px] text-slate-600 tabular-nums">
                   {request.returnInfo?.staffCheckedAt
                     ? `วันที่ ${formatThaiDateFull(request.returnInfo.staffCheckedAt)}`
@@ -343,7 +355,13 @@ export function PrintPreviewModal({ request, settings, onClose }: PrintPreviewMo
               </div>
               <div className="text-center space-y-1">
                 <div>ลงชื่อ ................................................ ผู้รับทราบการคืน</div>
-                <div>({request.returnInfo?.headAcknowledgedBy || headName})</div>
+                <div>
+                  (
+                  {request.returnInfo?.headAcknowledgedBy ||
+                    headName ||
+                    '........................................'}
+                  )
+                </div>
                 <div className="text-[11.5px] text-slate-600">
                   {request.returnInfo?.headAcknowledgedTitle || getHeadUnitLabel(assignedUnit)}
                 </div>

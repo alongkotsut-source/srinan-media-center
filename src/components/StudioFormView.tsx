@@ -9,12 +9,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
-  DemoUserProfile,
   RequesterType,
   ServiceRequest,
   StudioRequest,
   SystemSettings,
   TimeSlot,
+  UserProfile,
 } from '../types';
 import {
   findMultiSlotStudioConflicts,
@@ -29,7 +29,7 @@ import {
 import { ThaiDateTimeInput } from './ThaiDateTimeInput';
 
 interface StudioFormViewProps {
-  currentUser: DemoUserProfile;
+  currentUser: UserProfile;
   requests: ServiceRequest[];
   settings: SystemSettings;
   prefillDate?: string;

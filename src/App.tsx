@@ -7,7 +7,6 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardList,
-  Database,
   FilePlus2,
   LayoutDashboard,
   Loader2,
@@ -25,12 +24,12 @@ import {
 import { auth, buildFirestoreErrorInfo, googleProvider, OperationType, testConnection } from './firebase';
 import {
   addEquipmentToFirestore,
+  clearAllOperationalDataInFirestore,
   createRequestInFirestore,
   deleteEquipmentFromFirestore,
   deleteRequestWithStockRestore,
   ensureUserProfileDocument,
   FIRESTORE_PATHS,
-  initializeStarterCatalogInFirestore,
   isAllowedEmail,
   isPermissionError,
   replaceRequestWithStockSync,
@@ -45,9 +44,8 @@ import {
   updateRequestWithStockTransaction,
   type FirestoreUserProfile,
 } from './services/firestoreService';
-import { INITIAL_EQUIPMENT, INITIAL_SETTINGS } from './data/seedData';
+import { DEFAULT_SYSTEM_SETTINGS } from './data/defaultSettings';
 import type {
-  DemoUserProfile,
   EquipmentItem,
   EquipmentRequest,
   HeadUnit,
@@ -56,6 +54,7 @@ import type {
   ServiceRequest,
   StudioRequest,
   SystemSettings,
+  UserProfile,
   UserRole,
 } from './types';
 import {
@@ -134,23 +133,22 @@ const NAV_ITEMS: Array<{
 ];
 
 function mergeSystemSettings(partial: Partial<SystemSettings> | null): SystemSettings {
-  if (!partial) return INITIAL_SETTINGS;
+  if (!partial) return DEFAULT_SYSTEM_SETTINGS;
   return {
-    ...INITIAL_SETTINGS,
+    ...DEFAULT_SYSTEM_SETTINGS,
     ...partial,
     academicYears:
       partial.academicYears && partial.academicYears.length > 0
         ? partial.academicYears
-        : INITIAL_SETTINGS.academicYears,
-    activeAcademicYear: partial.activeAcademicYear || INITIAL_SETTINGS.activeAcademicYear,
-    workingHoursStart: partial.workingHoursStart || INITIAL_SETTINGS.workingHoursStart,
-    workingHoursEnd: partial.workingHoursEnd || INITIAL_SETTINGS.workingHoursEnd,
+        : DEFAULT_SYSTEM_SETTINGS.academicYears,
+    activeAcademicYear: partial.activeAcademicYear || DEFAULT_SYSTEM_SETTINGS.activeAcademicYear,
+    workingHoursStart: partial.workingHoursStart || DEFAULT_SYSTEM_SETTINGS.workingHoursStart,
+    workingHoursEnd: partial.workingHoursEnd || DEFAULT_SYSTEM_SETTINGS.workingHoursEnd,
     afterHoursWarningText:
-      partial.afterHoursWarningText || INITIAL_SETTINGS.afterHoursWarningText,
-    authorizedAccounts:
-      partial.authorizedAccounts && partial.authorizedAccounts.length > 0
-        ? partial.authorizedAccounts
-        : INITIAL_SETTINGS.authorizedAccounts,
+      partial.afterHoursWarningText || DEFAULT_SYSTEM_SETTINGS.afterHoursWarningText,
+    authorizedAccounts: Array.isArray(partial.authorizedAccounts)
+      ? partial.authorizedAccounts
+      : DEFAULT_SYSTEM_SETTINGS.authorizedAccounts,
   };
 }
 
@@ -190,10 +188,10 @@ export default function App() {
   // Firestore real-time collections state (zero localStorage / zero mock data)
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [inventory, setInventory] = useState<EquipmentItem[]>([]);
-  const [settings, setSettings] = useState<SystemSettings>(INITIAL_SETTINGS);
+  const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [dataLoading, setDataLoading] = useState(false);
   const [firestorePermissionNotice, setFirestorePermissionNotice] = useState('');
-  const [isSeedingData, setIsSeedingData] = useState(false);
+  const [isClearingData, setIsClearingData] = useState(false);
 
   // UI & navigation state
   const [viewAsRole, setViewAsRole] = useState<UserRole | null>(null);
@@ -204,7 +202,7 @@ export default function App() {
   const [secondarySidebarOpen, setSecondarySidebarOpen] = useState(true);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>(
-    () => INITIAL_SETTINGS.activeAcademicYear
+    () => DEFAULT_SYSTEM_SETTINGS.activeAcademicYear
   );
   const [printTarget, setPrintTarget] = useState<ServiceRequest | null>(null);
   const [editTarget, setEditTarget] = useState<ServiceRequest | null>(null);
@@ -471,7 +469,7 @@ export default function App() {
     return requests.filter((req) => req.academicYear === selectedAcademicYear);
   }, [requests, selectedAcademicYear]);
 
-  const currentUser: DemoUserProfile = useMemo(() => {
+  const currentUser: UserProfile = useMemo(() => {
     const email = (firebaseUser?.email || '').trim().toLowerCase();
     if (!firebaseUser || !email || !isAllowedEmail(email)) {
       return {
@@ -690,7 +688,8 @@ export default function App() {
 
     const unit: HeadUnit =
       target.staffReview?.assignedHeadUnit || (target.type === 'studio' ? 'media_head' : headUnit);
-    const approverName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+    const approverName =
+      (unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName) || currentUser.name;
     const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
     const nowIso = new Date().toISOString().slice(0, 16);
 
@@ -724,7 +723,8 @@ export default function App() {
     const target = requests.find((r) => r.id === requestId);
     if (!target) return;
     const unit: HeadUnit = target.staffReview?.assignedHeadUnit || headUnit;
-    const approverName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+    const approverName =
+      (unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName) || currentUser.name;
     const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
     const nowIso = new Date().toISOString().slice(0, 16);
 
@@ -794,7 +794,8 @@ export default function App() {
     if (!target || target.type !== 'equipment') return;
 
     const unit: HeadUnit = target.staffReview?.assignedHeadUnit || headUnit;
-    const approverName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+    const approverName =
+      (unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName) || currentUser.name;
     const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
     const nowIso = new Date().toISOString().slice(0, 16);
 
@@ -895,16 +896,20 @@ export default function App() {
     }
   };
 
-  const handleSeedStarterData = async () => {
-    if (isSeedingData) return;
-    setIsSeedingData(true);
+  const handleClearAllOperationalData = async () => {
+    if (isClearingData || actualRole !== 'admin') return;
+    setIsClearingData(true);
     try {
-      await initializeStarterCatalogInFirestore(settings, INITIAL_EQUIPMENT);
-      showToast('นำเข้าข้อมูลตั้งค่าและคลังอุปกรณ์ตั้งต้นเข้าสู่ Cloud Firestore เรียบร้อยแล้ว');
+      const result = await clearAllOperationalDataInFirestore(DEFAULT_SYSTEM_SETTINGS);
+      setSettings(DEFAULT_SYSTEM_SETTINGS);
+      setSelectedAcademicYear(DEFAULT_SYSTEM_SETTINGS.activeAcademicYear);
+      showToast(
+        `ล้างข้อมูลใน Firestore เรียบร้อยแล้ว (คำร้อง ${result.deletedRequests} รายการ, อุปกรณ์ ${result.deletedEquipment} รายการ)`
+      );
     } catch (error) {
-      handleFirestoreActionError('ไม่สามารถนำเข้าข้อมูลตั้งต้นเข้าสู่ Firestore ได้', error);
+      handleFirestoreActionError('ไม่สามารถล้างข้อมูลใน Firestore ได้', error);
     } finally {
-      setIsSeedingData(false);
+      setIsClearingData(false);
     }
   };
 
@@ -1464,37 +1469,6 @@ export default function App() {
             </div>
           )}
 
-          {actualRole === 'admin' && !dataLoading && !firestorePermissionNotice && inventory.length === 0 && (
-            <div className="bg-white border border-sky-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#F1FAFF] text-[#009EF7] flex items-center justify-center shrink-0">
-                  <Database className="w-4 h-4" />
-                </div>
-                <div className="text-xs sm:text-sm">
-                  <div className="font-semibold text-[#131540]">
-                    ยังไม่มีรายการอุปกรณ์ในฐานข้อมูล Cloud Firestore
-                  </div>
-                  <p className="text-slate-500 text-xs mt-0.5">
-                    คุณสามารถเพิ่มอุปกรณ์ใหม่ในหน้าคลังอุปกรณ์ หรือนำเข้าคลังอุปกรณ์ตั้งต้นของศูนย์พัฒนาสื่อฯ เพื่อเริ่มต้นใช้งานได้ทันที
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={isSeedingData}
-                onClick={handleSeedStarterData}
-                className="px-4 py-2 bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap self-start sm:self-auto cursor-pointer"
-              >
-                {isSeedingData ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Database className="w-3.5 h-3.5 text-[#36B5FF]" />
-                )}
-                <span>นำเข้าคลังอุปกรณ์ตั้งต้น</span>
-              </button>
-            </div>
-          )}
-
           <div key={`${activeTab}-${selectedAcademicYear}`} className="animate-view-enter">
             {activeTab === 'dashboard' && (
               <DashboardView
@@ -1576,8 +1550,8 @@ export default function App() {
               <SettingsView
                 settings={settings}
                 onSaveSettings={handleSaveSettings}
-                onSeedStarterData={handleSeedStarterData}
-                isSeedingData={isSeedingData}
+                onClearAllOperationalData={handleClearAllOperationalData}
+                isClearingData={isClearingData}
               />
             )}
           </div>
