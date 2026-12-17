@@ -8,6 +8,8 @@ interface LoginViewProps {
   logoUrl?: string;
   isSigningIn: boolean;
   errorMessage: string;
+  rememberMe?: boolean;
+  onToggleRememberMe?: (checked: boolean) => void;
   onGoogleSignIn: () => void;
   onClose?: () => void;
 }
@@ -18,6 +20,8 @@ export function LoginView({
   logoUrl,
   isSigningIn,
   errorMessage,
+  rememberMe = true,
+  onToggleRememberMe,
   onGoogleSignIn,
   onClose,
 }: LoginViewProps) {
@@ -83,6 +87,18 @@ export function LoginView({
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
               <span>{errorMessage}</span>
             </div>
+          )}
+
+          {onToggleRememberMe && (
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => onToggleRememberMe(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-[#009EF7] focus:ring-[#009EF7] cursor-pointer"
+              />
+              <span>จดจำการลงชื่อเข้าใช้ในอุปกรณ์นี้</span>
+            </label>
           )}
 
           <button

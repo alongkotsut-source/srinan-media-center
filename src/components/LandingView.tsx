@@ -24,6 +24,8 @@ interface LandingViewProps {
   requests: ServiceRequest[];
   isSigningIn?: boolean;
   authError?: string;
+  rememberMe?: boolean;
+  onToggleRememberMe?: (checked: boolean) => void;
   onGoogleSignIn: () => void;
   onEnterPreview?: () => void;
 }
@@ -62,6 +64,8 @@ export function LandingView({
   requests,
   isSigningIn = false,
   authError = '',
+  rememberMe = true,
+  onToggleRememberMe,
   onGoogleSignIn,
   onEnterPreview,
 }: LandingViewProps) {
@@ -189,6 +193,18 @@ export function LandingView({
                   {!isSigningIn && <ArrowRight className="w-4 h-4 text-[#009EF7] shrink-0" />}
                 </button>
               </div>
+
+              {onToggleRememberMe && (
+                <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-600 cursor-pointer select-none w-fit">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => onToggleRememberMe(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-[#009EF7] focus:ring-[#009EF7] cursor-pointer"
+                  />
+                  <span>จดจำการลงชื่อเข้าใช้ในอุปกรณ์นี้</span>
+                </label>
+              )}
 
               {authError && (
                 <div

@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -16,6 +22,22 @@ export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
+
+// Enable persistent sign-in across refreshes and browser restarts by default
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback gracefully if third-party storage is restricted by browser privacy settings
+});
+
+export async function applyAuthPersistence(rememberMe: boolean): Promise<void> {
+  try {
+    await setPersistence(
+      auth,
+      rememberMe ? browserLocalPersistence : browserSessionPersistence
+    );
+  } catch {
+    // Continue sign-in even if browser restricts custom persistence
+  }
+}
 
 googleProvider.setCustomParameters({
   prompt: 'select_account',

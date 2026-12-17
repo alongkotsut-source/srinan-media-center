@@ -402,17 +402,17 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigate('form-01')}
-            className="px-4 py-2.5 bg-[#131540] hover:bg-[#1E2258] text-white text-sm font-medium rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+            className="px-4 py-2.5 bg-[#009EF7] hover:bg-[#0089D6] text-white text-sm font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-sky-500/20 transition-colors"
           >
-            <FilePlus2 className="w-4 h-4 text-[#36B5FF]" />
+            <FilePlus2 className="w-4 h-4 text-white" />
             <span>ขอยืมอุปกรณ์ (ศน.ศส.01)</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('form-02', selectedDateKey)}
-            className="px-4 py-2.5 bg-white hover:bg-[#F1FAFF] text-[#131540] border border-slate-200/90 text-sm font-medium rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            className="px-4 py-2.5 bg-[#1D63B8] hover:bg-[#15519B] text-white text-sm font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-blue-900/15 transition-colors"
           >
-            <Video className="w-4 h-4 text-[#009EF7]" />
+            <Video className="w-4 h-4 text-sky-200" />
             <span>ขอใช้ห้องสตูดิโอ (ศน.ศส.02)</span>
           </button>
         </div>
@@ -985,7 +985,11 @@ export function DashboardView({
                   ? onNavigate('form-02', selectedDateKey)
                   : onNavigate('form-01')
               }
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#009EF7] hover:bg-[#0089D6] text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              className={`px-3.5 py-1.5 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer shadow-xs transition-colors ${
+                calendarMode === 'studio'
+                  ? 'bg-[#1D63B8] hover:bg-[#15519B]'
+                  : 'bg-[#009EF7] hover:bg-[#0089D6]'
+              }`}
             >
               {calendarMode === 'studio' ? 'จองวันนี้' : 'ขอยืมอุปกรณ์'}
             </button>

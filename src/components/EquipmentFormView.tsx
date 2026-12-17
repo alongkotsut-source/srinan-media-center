@@ -37,18 +37,7 @@ interface DraftLine {
   note: string;
 }
 
-function getInitialDeptState(defaultDept: string): { select: string; custom: string } {
-  if ((TEACHER_DEPARTMENTS as readonly string[]).includes(defaultDept)) {
-    return { select: defaultDept, custom: '' };
-  }
-  if (defaultDept) {
-    return { select: OTHER_DEPARTMENT_VALUE, custom: defaultDept };
-  }
-  return { select: TEACHER_DEPARTMENTS[2], custom: '' };
-}
-
 export function EquipmentFormView({
-  currentUser,
   inventory,
   settings,
   onSubmit,
@@ -65,22 +54,15 @@ export function EquipmentFormView({
     return `${toDateKey(d)}T16:00`;
   }, []);
 
-  const initDept = useMemo(
-    () => getInitialDeptState(currentUser.department || TEACHER_DEPARTMENTS[2]),
-    [currentUser.department]
-  );
-
   const [requesterType, setRequesterType] = useState<RequesterType>('teacher');
-  const [fullName, setFullName] = useState(
-    currentUser.role === 'user' ? currentUser.name : ''
-  );
-  const [phone, setPhone] = useState('089-412-5501');
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   // Teacher fields
-  const [position, setPosition] = useState('ครูชำนาญการ');
-  const [departmentSelect, setDepartmentSelect] = useState(initDept.select);
-  const [customDepartment, setCustomDepartment] = useState(initDept.custom);
+  const [position, setPosition] = useState('');
+  const [departmentSelect, setDepartmentSelect] = useState('');
+  const [customDepartment, setCustomDepartment] = useState('');
   // Student fields
-  const [grade, setGrade] = useState('ม.5/1');
+  const [grade, setGrade] = useState('');
   const [studentNumber, setStudentNumber] = useState('');
   const [studentId, setStudentId] = useState('');
   const [advisorName, setAdvisorName] = useState('');
@@ -351,6 +333,7 @@ export function EquipmentFormView({
                     onChange={(e) => setDepartmentSelect(e.target.value)}
                     className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                   >
+                    <option value="">-- เลือกกลุ่มสาระฯ / กลุ่มงาน --</option>
                     {TEACHER_DEPARTMENTS.map((dep) => (
                       <option key={dep} value={dep}>
                         {dep}

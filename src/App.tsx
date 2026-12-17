@@ -10,7 +10,6 @@ import {
   FilePlus2,
   LayoutDashboard,
   Loader2,
-  LogIn,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -21,7 +20,14 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { auth, buildFirestoreErrorInfo, googleProvider, OperationType, testConnection } from './firebase';
+import {
+  applyAuthPersistence,
+  auth,
+  buildFirestoreErrorInfo,
+  googleProvider,
+  OperationType,
+  testConnection,
+} from './firebase';
 import {
   addEquipmentToFirestore,
   clearAllOperationalDataInFirestore,
@@ -182,6 +188,23 @@ export default function App() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
   const [showLoginModal, setShowLoginModal] = useState(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('srinan_remember_login');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToggleRememberMe = useCallback((checked: boolean) => {
+    setRememberMe(checked);
+    try {
+      window.localStorage.setItem('srinan_remember_login', String(checked));
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
 
   // Firestore user profile (`users/{emailKey}`) real-time state
   const [userProfile, setUserProfile] = useState<FirestoreUserProfile | null>(null);
@@ -583,6 +606,7 @@ export default function App() {
     setIsSigningIn(true);
     setAuthError('');
     try {
+      await applyAuthPersistence(rememberMe);
       const result = await signInWithPopup(auth, googleProvider);
       if (!isAllowedEmail(result.user.email)) {
         setFirebaseUser(null);
@@ -1098,6 +1122,8 @@ export default function App() {
           requests={requests}
           isSigningIn={isSigningIn}
           authError={authError}
+          rememberMe={rememberMe}
+          onToggleRememberMe={handleToggleRememberMe}
           onGoogleSignIn={handleGoogleSignIn}
         />
 
@@ -1134,6 +1160,8 @@ export default function App() {
             logoUrl={settings.logoDataUrl}
             isSigningIn={isSigningIn}
             errorMessage={authError}
+            rememberMe={rememberMe}
+            onToggleRememberMe={handleToggleRememberMe}
             onGoogleSignIn={handleGoogleSignIn}
             onClose={() => setShowLoginModal(false)}
           />
@@ -1521,15 +1549,12 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => {
-                setAuthError('');
-                setShowLoginModal(true);
-              }}
-              data-testid="topbar-login-button"
-              className="px-2.5 sm:px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#131540] bg-white hover:bg-[#F5F8FA] border border-slate-200 shadow-2xs"
+              onClick={handleLogout}
+              data-testid="topbar-logout-button"
+              className="px-2.5 sm:px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 shadow-2xs transition-colors"
             >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>เปลี่ยนบัญชี</span>
+              <LogOut className="w-3.5 h-3.5" />
+              <span>ออกจากระบบ</span>
             </button>
           </div>
         </header>
@@ -1701,6 +1726,8 @@ export default function App() {
           logoUrl={settings.logoDataUrl}
           isSigningIn={isSigningIn}
           errorMessage={authError}
+          rememberMe={rememberMe}
+          onToggleRememberMe={handleToggleRememberMe}
           onGoogleSignIn={handleGoogleSignIn}
           onClose={() => setShowLoginModal(false)}
         />
