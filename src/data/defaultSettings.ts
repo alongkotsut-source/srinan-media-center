@@ -1,4 +1,13 @@
-import type { SystemSettings } from '../types';
+import type { EquipmentCategoryConfig, SystemSettings } from '../types';
+
+export const DEFAULT_EQUIPMENT_CATEGORIES: EquipmentCategoryConfig[] = [
+  { id: 'cat-camera', name: 'กล้องถ่ายภาพและวิดีโอ', headUnit: 'media_head' },
+  { id: 'cat-computer', name: 'แท็บเล็ตและคอมพิวเตอร์', headUnit: 'media_head' },
+  { id: 'cat-rig', name: 'อุปกรณ์เสริมถ่ายทำ', headUnit: 'media_head' },
+  { id: 'cat-audio', name: 'อุปกรณ์บันทึกเสียง', headUnit: 'av_head' },
+  { id: 'cat-lighting', name: 'อุปกรณ์จัดแสง', headUnit: 'av_head' },
+  { id: 'cat-projector', name: 'เครื่องฉายและจอภาพ', headUnit: 'av_head' },
+];
 
 /**
  * Clean production default settings for โรงเรียนสตรีศรีน่าน.
@@ -11,6 +20,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   landingHeroImageUrl: '',
   activeAcademicYear: '2569',
   academicYears: ['2569'],
+  equipmentCategories: DEFAULT_EQUIPMENT_CATEGORIES,
   workingHoursStart: '08:00',
   workingHoursEnd: '16:30',
   afterHoursWarningText:

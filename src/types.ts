@@ -51,6 +51,12 @@ export interface AuthorizedAccount {
   department: string;
 }
 
+export interface EquipmentCategoryConfig {
+  id: string;
+  name: string;
+  headUnit: HeadUnit;
+}
+
 export interface EquipmentItem {
   id: string;
   code: string;
@@ -94,6 +100,7 @@ export interface TimeSlot {
 export interface StaffReviewInfo {
   reviewedBy: string;
   reviewedByEmail?: string;
+  reviewedByTitle?: string;
   reviewedAt: string;
   decision: 'forwarded' | 'rejected';
   assignedHeadUnit?: HeadUnit;
@@ -118,6 +125,7 @@ export interface ReturnWorkflowInfo {
   initiatedAt?: string;
   staffCheckedBy?: string;
   staffCheckedByEmail?: string;
+  staffCheckedByTitle?: string;
   staffCheckedAt?: string;
   condition?: ReturnCondition;
   staffNote?: string;
@@ -148,6 +156,7 @@ export interface BaseRequest {
 
 export interface EquipmentRequest extends BaseRequest {
   type: 'equipment';
+  equipmentGroup?: HeadUnit;
   purpose: string;
   location: string;
   borrowDateTime: string; // ISO local datetime string YYYY-MM-DDTHH:mm
@@ -189,6 +198,7 @@ export interface SystemSettings {
   landingHeroImageUrl?: string;
   activeAcademicYear: string;
   academicYears: string[];
+  equipmentCategories?: EquipmentCategoryConfig[];
   workingHoursStart: string; // HH:mm e.g. '08:00'
   workingHoursEnd: string; // HH:mm e.g. '16:30'
   afterHoursWarningText: string;

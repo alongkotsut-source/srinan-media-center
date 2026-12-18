@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  FolderCog,
   Image as ImageIcon,
   ImagePlus,
   Link2,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -18,17 +20,22 @@ import {
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
-import type { HeadUnit, SystemSettings, UserRole } from '../types';
+import type { EquipmentCategoryConfig, HeadUnit, SystemSettings, UserRole } from '../types';
 import {
   PUBLIC_SETTINGS_RULE_SNIPPET,
   type FirestoreUserProfile,
 } from '../services/firestoreService';
 import {
+  EQUIPMENT_GROUP_LABELS,
+  getEquipmentGroupLabel,
   getHeadUnitLabel,
   getRoleLabel,
   isSafeImageUrl,
   normalizeEmailKey,
+  resolveEquipmentCategories,
+  syncSignatoriesFromUsers,
   validateAcademicYear,
   validateSchoolEmail,
 } from '../utils/workflow';
@@ -44,6 +51,7 @@ interface SettingsViewProps {
   checkingPublicAccess?: boolean;
   onRecheckPublicAccess?: () => void;
   onSaveSettings: (next: SystemSettings) => boolean | void | Promise<boolean | void>;
+  onRenameEquipmentCategory?: (oldName: string, newName: string) => void | Promise<void>;
   onUpsertUserRole: (params: {
     email: string;
     displayName: string;
@@ -179,12 +187,27 @@ export function SettingsView({
   checkingPublicAccess = false,
   onRecheckPublicAccess,
   onSaveSettings,
+  onRenameEquipmentCategory,
   onUpsertUserRole,
   onDeleteUserRole,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<SystemSettings>(settings);
   const [newYearInput, setNewYearInput] = useState('');
   const [yearError, setYearError] = useState('');
+
+  // Equipment category management state
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatGroup, setNewCatGroup] = useState<HeadUnit>('media_head');
+  const [catError, setCatError] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
+  const [editingCatGroup, setEditingCatGroup] = useState<HeadUnit>('media_head');
+
+  // Inline user profile edit state (displayName + title)
+  const [editingUserEmail, setEditingUserEmail] = useState<string | null>(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserTitle, setEditUserTitle] = useState('');
 
   // Logo upload & URL state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -530,6 +553,151 @@ export function SettingsView({
       }
     } finally {
       setSyncingAccountEmail('');
+    }
+  };
+
+  const handleStartEditUser = (userDoc: FirestoreUserProfile) => {
+    const emailKey = normalizeEmailKey(userDoc.email);
+    setEditingUserEmail(emailKey);
+    setEditUserName(userDoc.displayName || '');
+    setEditUserTitle(userDoc.title || getRoleLabel(userDoc.role));
+    setAccError('');
+  };
+
+  const handleSaveEditUser = async (userDoc: FirestoreUserProfile) => {
+    const emailKey = normalizeEmailKey(userDoc.email);
+    if (!editUserName.trim()) {
+      setAccError('กรุณากรอกชื่อ-นามสกุลผู้ใช้งาน');
+      return;
+    }
+    setAccError('');
+    setSyncingAccountEmail(emailKey);
+    try {
+      const ok = await onUpsertUserRole({
+        email: emailKey,
+        displayName: editUserName.trim(),
+        title: editUserTitle.trim() || getRoleLabel(userDoc.role),
+        department: userDoc.department || 'ศูนย์พัฒนาสื่อ นวัตกรรมฯ',
+        role: userDoc.role,
+        headDepartment: userDoc.role === 'head' ? userDoc.headDepartment || 'media_head' : undefined,
+      });
+      if (ok !== false) {
+        setEditingUserEmail(null);
+        flashSaved();
+      }
+    } finally {
+      setSyncingAccountEmail('');
+    }
+  };
+
+  // --- Equipment Categories CRUD handlers ---
+  const categories = resolveEquipmentCategories(draft);
+
+  const handleAddCategory = async () => {
+    if (savingCategory) return;
+    const cleanName = newCatName.trim();
+    if (!cleanName) {
+      setCatError('กรุณากรอกชื่อหมวดหมู่อุปกรณ์');
+      return;
+    }
+    if (categories.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+      setCatError(`มีหมวดหมู่ "${cleanName}" อยู่ในระบบแล้ว`);
+      return;
+    }
+    const nextCategories: EquipmentCategoryConfig[] = [
+      ...categories,
+      {
+        id: `cat-${Date.now()}`,
+        name: cleanName,
+        headUnit: newCatGroup,
+      },
+    ];
+    const updated: SystemSettings = { ...draft, equipmentCategories: nextCategories };
+    setDraft(updated);
+    setCatError('');
+    setSavingCategory(true);
+    try {
+      const ok = await onSaveSettings(updated);
+      if (ok !== false) {
+        setNewCatName('');
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleSaveEditCategory = async (targetCat: EquipmentCategoryConfig) => {
+    if (savingCategory) return;
+    const cleanName = editingCatName.trim();
+    if (!cleanName) {
+      setCatError('กรุณากรอกชื่อหมวดหมู่อุปกรณ์');
+      return;
+    }
+    if (
+      categories.some(
+        (c) => c.id !== targetCat.id && c.name.trim().toLowerCase() === cleanName.toLowerCase()
+      )
+    ) {
+      setCatError(`มีหมวดหมู่ "${cleanName}" อยู่ในระบบแล้ว`);
+      return;
+    }
+    const nextCategories = categories.map((c) =>
+      c.id === targetCat.id ? { ...c, name: cleanName, headUnit: editingCatGroup } : c
+    );
+    const updated: SystemSettings = { ...draft, equipmentCategories: nextCategories };
+    setDraft(updated);
+    setCatError('');
+    setSavingCategory(true);
+    try {
+      const ok = await onSaveSettings(updated);
+      if (ok !== false) {
+        if (targetCat.name !== cleanName && onRenameEquipmentCategory) {
+          await onRenameEquipmentCategory(targetCat.name, cleanName);
+        }
+        setEditingCatId(null);
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleDeleteCategory = async (catId: string) => {
+    if (savingCategory || categories.length <= 1) return;
+    const nextCategories = categories.filter((c) => c.id !== catId);
+    const updated: SystemSettings = { ...draft, equipmentCategories: nextCategories };
+    setDraft(updated);
+    setCatError('');
+    setSavingCategory(true);
+    try {
+      const ok = await onSaveSettings(updated);
+      if (ok !== false) {
+        if (editingCatId === catId) setEditingCatId(null);
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleSyncSignatoriesNow = async () => {
+    const synced = syncSignatoriesFromUsers(usersList, draft);
+    setDraft(synced);
+    setSavingSettings(true);
+    try {
+      const ok = await onSaveSettings(synced);
+      if (ok !== false) {
+        flashSaved();
+      }
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -1099,7 +1267,7 @@ export function SettingsView({
                   <th className="py-2.5 px-3 font-semibold">ชื่อ-นามสกุลและตำแหน่ง</th>
                   <th className="py-2.5 px-3 font-semibold">อีเมลล็อกอิน (Document ID)</th>
                   <th className="py-2.5 px-3 font-semibold">สิทธิ์การใช้งาน</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">ลบ</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">จัดการ</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -1114,23 +1282,47 @@ export function SettingsView({
                     const cleanEmail = normalizeEmailKey(userDoc.email);
                     const isSelfAdmin = cleanEmail === normalizedCurrentAdminEmail;
                     const isRowSyncing = syncingAccountEmail === cleanEmail;
+                    const isEditingThisUser = editingUserEmail === cleanEmail;
                     return (
                       <tr key={cleanEmail} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3">
-                          <div className="font-semibold text-slate-900">
-                            {userDoc.displayName}
-                            {isSelfAdmin && (
-                              <span className="ml-1.5 text-[11px] font-medium text-[#1D63B8]">
-                                (บัญชีของคุณ)
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-slate-500">
-                            {userDoc.title || getRoleLabel(userDoc.role)}
-                            {userDoc.role === 'head' && userDoc.headDepartment
-                              ? ` · ${getHeadUnitLabel(userDoc.headDepartment)}`
-                              : ''}
-                          </div>
+                          {isEditingThisUser ? (
+                            <div className="space-y-1.5 min-w-[200px]">
+                              <input
+                                type="text"
+                                aria-label={`แก้ไขชื่อ-นามสกุล ${cleanEmail}`}
+                                value={editUserName}
+                                onChange={(e) => setEditUserName(e.target.value)}
+                                placeholder="ชื่อ-นามสกุล"
+                                className="w-full px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white"
+                              />
+                              <input
+                                type="text"
+                                aria-label={`แก้ไขตำแหน่ง ${cleanEmail}`}
+                                value={editUserTitle}
+                                onChange={(e) => setEditUserTitle(e.target.value)}
+                                placeholder="ตำแหน่ง"
+                                className="w-full px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white"
+                              />
+                            </div>
+                          ) : (
+                            <>
+                              <div className="font-semibold text-slate-900">
+                                {userDoc.displayName}
+                                {isSelfAdmin && (
+                                  <span className="ml-1.5 text-[11px] font-medium text-[#1D63B8]">
+                                    (บัญชีของคุณ)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-slate-500">
+                                {userDoc.title || getRoleLabel(userDoc.role)}
+                                {userDoc.role === 'head' && userDoc.headDepartment
+                                  ? ` · ${getHeadUnitLabel(userDoc.headDepartment)}`
+                                  : ''}
+                              </div>
+                            </>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 font-medium text-[#0F294A] whitespace-nowrap">
                           {cleanEmail}
@@ -1176,21 +1368,57 @@ export function SettingsView({
                             )}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveAccount(userDoc)}
-                            disabled={isSelfAdmin || isRowSyncing}
-                            aria-label={`ลบบัญชี ${userDoc.displayName}`}
-                            title={
-                              isSelfAdmin
-                                ? 'ไม่สามารถลบบัญชีผู้ดูแลระบบที่กำลังใช้งานอยู่ได้'
-                                : 'ลบเอกสารสิทธิ์บัญชีนี้'
-                            }
-                            className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {isEditingThisUser ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isRowSyncing}
+                                  onClick={() => void handleSaveEditUser(userDoc)}
+                                  aria-label={`บันทึกข้อมูล ${cleanEmail}`}
+                                  className="px-2.5 py-1 text-[11px] font-semibold bg-[#131540] text-white rounded-md hover:bg-[#1E2258] cursor-pointer"
+                                >
+                                  บันทึก
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRowSyncing}
+                                  onClick={() => setEditingUserEmail(null)}
+                                  aria-label={`ยกเลิกแก้ไข ${cleanEmail}`}
+                                  className="p-1 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isRowSyncing}
+                                onClick={() => handleStartEditUser(userDoc)}
+                                aria-label={`แก้ไขชื่อและตำแหน่ง ${userDoc.displayName}`}
+                                title="แก้ไขชื่อ-นามสกุลและตำแหน่ง"
+                                className="p-1.5 text-slate-400 hover:text-[#1D63B8] rounded-md cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAccount(userDoc)}
+                              disabled={isSelfAdmin || isRowSyncing}
+                              aria-label={`ลบบัญชี ${userDoc.displayName}`}
+                              title={
+                                isSelfAdmin
+                                  ? 'ไม่สามารถลบบัญชีผู้ดูแลระบบที่กำลังใช้งานอยู่ได้'
+                                  : 'ลบเอกสารสิทธิ์บัญชีนี้'
+                              }
+                              className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1202,13 +1430,192 @@ export function SettingsView({
         </div>
       </section>
 
+      {/* Section 4: Admin Equipment Categories & Approval Group Mapping */}
+      <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-6 py-4 bg-[#F0F5FC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <FolderCog className="w-4 h-4 text-[#1D63B8] shrink-0" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F294A]">
+                4. จัดการหมวดหมู่ของอุปกรณ์และสายอนุมัติกลุ่มงาน
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                เพิ่ม แก้ไข หรือลบหมวดหมู่อุปกรณ์ พร้อมกำหนดว่าอยู่กลุ่มอุปกรณ์งานสื่อหรือกลุ่มอุปกรณ์งานโสตเพื่อกำหนดหัวหน้าผู้อนุมัติ
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-[#1D63B8] tabular-nums whitespace-nowrap">
+            ทั้งหมด {categories.length} หมวดหมู่
+          </span>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="text-xs font-semibold text-[#0F294A]">เพิ่มหมวดหมู่อุปกรณ์ใหม่</div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div className="sm:col-span-6">
+                <label htmlFor="new-eq-cat-name" className="block text-xs font-medium text-slate-700 mb-1">
+                  ชื่อหมวดหมู่อุปกรณ์
+                </label>
+                <input
+                  id="new-eq-cat-name"
+                  type="text"
+                  value={newCatName}
+                  onChange={(e) => {
+                    setNewCatName(e.target.value);
+                    if (catError) setCatError('');
+                  }}
+                  placeholder="เช่น อุปกรณ์สตรีมมิงและไลฟ์สด"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <label htmlFor="new-eq-cat-group" className="block text-xs font-medium text-slate-700 mb-1">
+                  กลุ่มงานที่รับผิดชอบ / สายอนุมัติ
+                </label>
+                <select
+                  id="new-eq-cat-group"
+                  value={newCatGroup}
+                  onChange={(e) => setNewCatGroup(e.target.value as HeadUnit)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                >
+                  <option value="media_head">{EQUIPMENT_GROUP_LABELS.media_head} (หัวหน้างานศูนย์พัฒนาสื่อฯ)</option>
+                  <option value="av_head">{EQUIPMENT_GROUP_LABELS.av_head} (หัวหน้างานโสตทัศนศึกษา)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  disabled={savingCategory}
+                  onClick={() => void handleAddCategory()}
+                  className="w-full px-3 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all duration-150"
+                >
+                  {savingCategory ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  <span>เพิ่มหมวดหมู่</span>
+                </button>
+              </div>
+            </div>
+
+            {catError && (
+              <p role="alert" className="text-xs text-red-600 font-medium">
+                {catError}
+              </p>
+            )}
+          </div>
+
+          <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+            {categories.map((cat) => {
+              const isEditingCat = editingCatId === cat.id;
+              return (
+                <div
+                  key={cat.id}
+                  className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs bg-white hover:bg-slate-50/60"
+                >
+                  {isEditingCat ? (
+                    <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        aria-label={`แก้ไขชื่อหมวดหมู่ ${cat.name}`}
+                        value={editingCatName}
+                        onChange={(e) => setEditingCatName(e.target.value)}
+                        className="sm:col-span-6 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                      />
+                      <select
+                        aria-label={`แก้ไขกลุ่มงานของ ${cat.name}`}
+                        value={editingCatGroup}
+                        onChange={(e) => setEditingCatGroup(e.target.value as HeadUnit)}
+                        className="sm:col-span-4 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                      >
+                        <option value="media_head">{EQUIPMENT_GROUP_LABELS.media_head}</option>
+                        <option value="av_head">{EQUIPMENT_GROUP_LABELS.av_head}</option>
+                      </select>
+                      <div className="sm:col-span-2 flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          disabled={savingCategory}
+                          onClick={() => void handleSaveEditCategory(cat)}
+                          className="px-2.5 py-1.5 text-xs font-semibold bg-[#131540] text-white rounded-md hover:bg-[#1E2258] cursor-pointer"
+                        >
+                          บันทึก
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCatId(null)}
+                          className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md cursor-pointer"
+                          aria-label="ยกเลิกแก้ไขหมวดหมู่"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                        <span className="font-semibold text-sm text-[#0F294A]">{cat.name}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                            cat.headUnit === 'av_head'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'bg-sky-50 text-[#1D63B8] border border-sky-200'
+                          }`}
+                        >
+                          {getEquipmentGroupLabel(cat.headUnit)}
+                        </span>
+                        <span className="text-slate-500">
+                          · ผู้อนุมัติ: {getHeadUnitLabel(cat.headUnit)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1 self-end sm:self-auto">
+                        <button
+                          type="button"
+                          disabled={savingCategory}
+                          onClick={() => {
+                            setEditingCatId(cat.id);
+                            setEditingCatName(cat.name);
+                            setEditingCatGroup(cat.headUnit);
+                            setCatError('');
+                          }}
+                          aria-label={`แก้ไขหมวดหมู่ ${cat.name}`}
+                          className="p-1.5 text-slate-400 hover:text-[#1D63B8] rounded-md cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingCategory || categories.length <= 1}
+                          onClick={() => void handleDeleteCategory(cat.id)}
+                          aria-label={`ลบหมวดหมู่ ${cat.name}`}
+                          title={
+                            categories.length <= 1
+                              ? 'ต้องมีหมวดหมู่อุปกรณ์อย่างน้อย 1 หมวดหมู่'
+                              : 'ลบหมวดหมู่อุปกรณ์นี้'
+                          }
+                          className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
       <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Section 4: Working Hours & After-Hours Alert */}
+        {/* Section 5: Working Hours & After-Hours Alert */}
         <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-6 py-4 bg-white border-b border-slate-100 flex items-center gap-2.5">
             <Clock className="w-4 h-4 text-[#1D63B8] shrink-0" />
             <h2 className="font-display text-base font-semibold text-[#0F294A]">
-              4. กำหนดเวลาทำการและข้อความแจ้งเตือนนอกเวลาทำการ
+              5. กำหนดเวลาทำการและข้อความแจ้งเตือนนอกเวลาทำการ
             </h2>
           </div>
 
@@ -1264,11 +1671,11 @@ export function SettingsView({
           </div>
         </section>
 
-        {/* Section 5: Terms & Notice */}
+        {/* Section 6: Terms & Notice */}
         <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-6 py-4 bg-[#F4F6FA] border-b border-slate-200">
             <h2 className="font-display text-base font-semibold text-[#0F294A]">
-              5. ข้อความเงื่อนไขและหมายเหตุบนแบบฟอร์ม
+              6. ข้อความเงื่อนไขและหมายเหตุบนแบบฟอร์ม
             </h2>
           </div>
 
@@ -1307,12 +1714,26 @@ export function SettingsView({
           </div>
         </section>
 
-        {/* Section 6: Default Signatories on PDF */}
+        {/* Section 7: Signatories Linked with User Roles */}
         <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
-          <div className="px-6 py-4 bg-[#F4F6FA] border-b border-slate-200">
-            <h2 className="font-display text-base font-semibold text-[#0F294A]">
-              6. รายชื่อและตำแหน่งผู้อนุมัติเริ่มต้นบนเอกสารราชการ PDF
-            </h2>
+          <div className="px-6 py-4 bg-[#F4F6FA] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F294A]">
+                7. รายชื่อและตำแหน่งผู้อนุมัติบนเอกสารราชการ PDF
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                อัปเดตอัตโนมัติตามชื่อ-สกุลและตำแหน่งของบัญชีสิทธิ์ในหัวข้อ 3 (สามารถกดซิงก์หรือแก้ไขเพิ่มเติมได้)
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={savingSettings}
+              onClick={() => void handleSyncSignatoriesNow()}
+              className="px-3 py-1.5 text-xs font-semibold text-[#1D63B8] bg-white hover:bg-sky-50 border border-sky-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${savingSettings ? 'animate-spin' : ''}`} />
+              <span>ดึงจากสิทธิ์ผู้ใช้หัวข้อ 3</span>
+            </button>
           </div>
 
           <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">

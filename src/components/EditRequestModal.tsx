@@ -4,16 +4,22 @@ import { AlertCircle, Loader2, Plus, Save, Trash2, X } from 'lucide-react';
 import type {
   EquipmentItem,
   EquipmentRequest,
+  HeadUnit,
   RequestedEquipmentLine,
   RequestStatus,
   ServiceRequest,
   StudioRequest,
+  SystemSettings,
   TimeSlot,
 } from '../types';
 import {
   calculateDurationDays,
+  EQUIPMENT_GROUP_LABELS,
+  getHeadUnitLabel,
   getStudioSlots,
+  inferEquipmentGroupFromItems,
   OTHER_DEPARTMENT_VALUE,
+  resolveEquipmentCategories,
   TEACHER_DEPARTMENTS,
 } from '../utils/workflow';
 import { ThaiDateTimeInput } from './ThaiDateTimeInput';
@@ -22,6 +28,7 @@ interface EditRequestModalProps {
   request: ServiceRequest;
   inventory: EquipmentItem[];
   academicYears: string[];
+  settings?: SystemSettings;
   canChangeStatus?: boolean;
   onSave: (updated: ServiceRequest) => void | Promise<void>;
   onClose: () => void;
@@ -48,11 +55,13 @@ export function EditRequestModal({
   request,
   inventory,
   academicYears,
+  settings,
   canChangeStatus = false,
   onSave,
   onClose,
 }: EditRequestModalProps) {
   const isEquipment = request.type === 'equipment';
+  const configuredCategories = resolveEquipmentCategories(settings);
 
   const initDept = request.requester.department || TEACHER_DEPARTMENTS[0];
   const isKnownDept = (TEACHER_DEPARTMENTS as readonly string[]).includes(initDept);
@@ -73,6 +82,12 @@ export function EditRequestModal({
   const [subject, setSubject] = useState(request.requester.subject || '');
 
   // Equipment fields
+  const [equipmentGroup, setEquipmentGroup] = useState<HeadUnit>(
+    isEquipment
+      ? request.equipmentGroup ||
+          inferEquipmentGroupFromItems(request.items, inventory, configuredCategories)
+      : 'media_head'
+  );
   const [purpose, setPurpose] = useState(isEquipment ? request.purpose : '');
   const [location, setLocation] = useState(isEquipment ? request.location : '');
   const [borrowDateTime, setBorrowDateTime] = useState(
@@ -146,6 +161,7 @@ export function EditRequestModal({
         ...request,
         academicYear,
         status,
+        equipmentGroup,
         requester: updatedRequester,
         purpose: purpose.trim(),
         location: location.trim(),
@@ -419,6 +435,24 @@ export function EditRequestModal({
           {/* Type-specific details */}
           {isEquipment ? (
             <div className="space-y-4">
+              <div>
+                <label htmlFor="edit-eq-group" className="block text-xs font-semibold text-slate-700 mb-1">
+                  หมวดหมู่กลุ่มงานคำร้อง (สายอนุมัติ)
+                </label>
+                <select
+                  id="edit-eq-group"
+                  value={equipmentGroup}
+                  onChange={(e) => setEquipmentGroup(e.target.value as HeadUnit)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="media_head">
+                    {EQUIPMENT_GROUP_LABELS.media_head} ({getHeadUnitLabel('media_head')})
+                  </option>
+                  <option value="av_head">
+                    {EQUIPMENT_GROUP_LABELS.av_head} ({getHeadUnitLabel('av_head')})
+                  </option>
+                </select>
+              </div>
               <div>
                 <label htmlFor="edit-purpose" className="block text-xs font-semibold text-slate-700 mb-1">
                   วัตถุประสงค์ที่ยืม

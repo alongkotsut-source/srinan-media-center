@@ -16,12 +16,15 @@ import {
   formatTimeRange,
   generateDocNumber,
   getAllowedTabsForRole,
+  getCategoryHeadUnit,
   getCurrentEquipmentBorrowers,
   getEquipmentBorrowHistory,
+  getEquipmentGroupLabel,
   getEquipmentLoansByDate,
   getSignatureSizeClasses,
   getThaiPublicHoliday,
   hasPreliminaryApproval,
+  inferEquipmentGroupFromItems,
   isAllowedEmail,
   isEquipmentOverdue,
   isOutsideWorkingHours,
@@ -39,10 +42,14 @@ import {
   resolveAccountByEmail,
   resolveDepartmentSelection,
   resolveEffectiveRole,
+  resolveEquipmentCategories,
+  resolveEquipmentRequestHeadUnit,
+  resolveRoleSignatory,
   resolveSavedRequesterInfo,
   resolveSignatureRenderState,
   resolveUserAccessFromDoc,
   stripUndefined,
+  syncSignatoriesFromUsers,
   validateAcademicYear,
   validateEquipmentSelection,
   validateSchoolEmail,
@@ -880,6 +887,138 @@ test('resolveSavedRequesterInfo and resolveDepartmentSelection auto-fill from sa
   assert.equal(fromProfile?.type, 'student');
   assert.equal(fromProfile?.fullName, 'น.ส.มานี มีใจ');
 });
+
+test('equipment category resolution, equipmentGroup routing, and role-based signatory sync work seamlessly', () => {
+  const customCategories = resolveEquipmentCategories({
+    equipmentCategories: [
+      { id: 'c1', name: 'กล้องไลฟ์สด', headUnit: 'media_head' },
+      { id: 'c2', name: 'ชุดเครื่องเสียงสนาม', headUnit: 'av_head' },
+    ],
+  });
+
+  assert.equal(customCategories.length, 2);
+  assert.equal(getCategoryHeadUnit('กล้องไลฟ์สด', customCategories), 'media_head');
+  assert.equal(getCategoryHeadUnit('ชุดเครื่องเสียงสนาม', customCategories), 'av_head');
+  assert.equal(getEquipmentGroupLabel('media_head'), 'กลุ่มอุปกรณ์งานสื่อ');
+  assert.equal(getEquipmentGroupLabel('av_head'), 'กลุ่มอุปกรณ์งานโสต');
+
+  const customInventory: EquipmentItem[] = [
+    {
+      id: 'eq-m1',
+      code: 'M-01',
+      name: 'กล้องสตรีม',
+      category: 'กล้องไลฟ์สด',
+      totalQty: 2,
+      availableQty: 2,
+      unit: 'ชุด',
+      status: 'active',
+    },
+    {
+      id: 'eq-a1',
+      code: 'A-01',
+      name: 'มิกเซอร์เสียง',
+      category: 'ชุดเครื่องเสียงสนาม',
+      totalQty: 1,
+      availableQty: 1,
+      unit: 'เครื่อง',
+      status: 'active',
+    },
+  ];
+
+  assert.equal(
+    inferEquipmentGroupFromItems([{ equipmentId: 'eq-a1' }], customInventory, customCategories),
+    'av_head'
+  );
+
+  const avEqRequest: EquipmentRequest = {
+    id: 'eq-av-1',
+    docNumber: 'ศน.ศส.01-69/101',
+    academicYear: '2569',
+    type: 'equipment',
+    equipmentGroup: 'av_head',
+    status: 'pending_head',
+    createdAt: '2026-12-17T09:00',
+    createdByEmail: 'teacher@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูสมชาย', phone: '081' },
+    purpose: 'งานประชุมผู้ปกครอง',
+    location: 'หอประชุม',
+    borrowDateTime: '2026-12-18T08:00',
+    returnDateTime: '2026-12-18T16:00',
+    durationDays: 1,
+    items: [
+      {
+        equipmentId: 'eq-a1',
+        equipmentCode: 'A-01',
+        equipmentName: 'มิกเซอร์เสียง',
+        unit: 'เครื่อง',
+        quantity: 1,
+        note: '',
+      },
+    ],
+    acceptedTerms: true,
+  };
+
+  assert.equal(resolveEquipmentRequestHeadUnit(avEqRequest, customInventory, customCategories), 'av_head');
+
+  // Head alert routing respects equipmentGroup
+  const avAlerts = buildImportantAlerts([avEqRequest], 'head', new Date('2026-12-17T10:00:00'), 'head.av@srinan.ac.th', 'av_head');
+  assert.equal(avAlerts.some((a) => a.severity === 'info'), true);
+  const mediaAlerts = buildImportantAlerts([avEqRequest], 'head', new Date('2026-12-17T10:00:00'), 'head.media@srinan.ac.th', 'media_head');
+  assert.equal(mediaAlerts.some((a) => a.severity === 'info'), false);
+
+  // Role-based signatory sync and lookup
+  const roleUsers = [
+    {
+      email: 'staff@srinan.ac.th',
+      displayName: 'นายวิทยา โสตศิลป์',
+      title: 'นักวิชาการโสตทัศนศึกษา',
+      role: 'staff' as const,
+    },
+    {
+      email: 'media.head@srinan.ac.th',
+      displayName: 'นางสาวณัฐธิดา สื่อดี',
+      title: 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ',
+      role: 'head' as const,
+      headDepartment: 'media_head' as const,
+    },
+    {
+      email: 'av.head@srinan.ac.th',
+      displayName: 'นายอนุชา ใจเที่ยง',
+      title: 'หัวหน้างานโสตทัศนศึกษา',
+      role: 'head' as const,
+      headDepartment: 'av_head' as const,
+    },
+  ];
+
+  const synced = syncSignatoriesFromUsers(roleUsers, {
+    staffOfficerName: '',
+    staffOfficerTitle: 'ค่าเดิม',
+    mediaHeadName: '',
+    mediaHeadTitle: 'ค่าเดิม',
+    avHeadName: '',
+    avHeadTitle: 'ค่าเดิม',
+  });
+  assert.equal(synced.staffOfficerName, 'นายวิทยา โสตศิลป์');
+  assert.equal(synced.staffOfficerTitle, 'นักวิชาการโสตทัศนศึกษา');
+  assert.equal(synced.mediaHeadName, 'นางสาวณัฐธิดา สื่อดี');
+  assert.equal(synced.avHeadName, 'นายอนุชา ใจเที่ยง');
+
+  const resolvedAvHead = resolveRoleSignatory({
+    targetRole: 'head',
+    unit: 'av_head',
+    users: roleUsers,
+    settings: synced,
+    actingUser: {
+      email: 'admin@srinan.ac.th',
+      name: 'ผู้ดูแลระบบ',
+      title: 'Admin',
+      actualRole: 'admin',
+    },
+  });
+  assert.equal(resolvedAvHead.name, 'นายอนุชา ใจเที่ยง');
+  assert.equal(resolvedAvHead.title, 'หัวหน้างานโสตทัศนศึกษา');
+});
+
 
 
 

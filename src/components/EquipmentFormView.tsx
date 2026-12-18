@@ -4,6 +4,7 @@ import { AlertCircle, AlertTriangle, Loader2, Plus, Send, Trash2 } from 'lucide-
 import type {
   EquipmentItem,
   EquipmentRequest,
+  HeadUnit,
   RequestedEquipmentLine,
   RequesterInfo,
   RequesterType,
@@ -12,9 +13,14 @@ import type {
 } from '../types';
 import {
   calculateDurationDays,
+  EQUIPMENT_GROUP_LABELS,
+  getCategoryHeadUnit,
+  getEquipmentGroupLabel,
+  getHeadUnitLabel,
   isOutsideWorkingHours,
   OTHER_DEPARTMENT_VALUE,
   resolveDepartmentSelection,
+  resolveEquipmentCategories,
   TEACHER_DEPARTMENTS,
   toDateKey,
   validateEquipmentSelection,
@@ -94,15 +100,36 @@ export function EquipmentFormView({
     setSubject(savedRequesterInfo.subject || '');
   }, [savedRequesterInfo]);
 
-  // Loan details
+  // Request Equipment Group & Loan details
+  const [equipmentGroup, setEquipmentGroup] = useState<HeadUnit>('media_head');
   const [purpose, setPurpose] = useState('');
   const [location, setLocation] = useState('');
   const [borrowDateTime, setBorrowDateTime] = useState(defaultBorrowDate);
   const [returnDateTime, setReturnDateTime] = useState(defaultReturnDate);
 
+  const configuredCategories = useMemo(
+    () => resolveEquipmentCategories(settings),
+    [settings]
+  );
+
   const activeInventory = useMemo(
     () => inventory.filter((eq) => eq.status === 'active'),
     [inventory]
+  );
+
+  const groupInventory = useMemo(() => {
+    const matched = activeInventory.filter(
+      (eq) => getCategoryHeadUnit(eq.category, configuredCategories) === equipmentGroup
+    );
+    return matched.length > 0 ? matched : activeInventory;
+  }, [activeInventory, configuredCategories, equipmentGroup]);
+
+  const hasExactGroupItems = useMemo(
+    () =>
+      activeInventory.some(
+        (eq) => getCategoryHeadUnit(eq.category, configuredCategories) === equipmentGroup
+      ),
+    [activeInventory, configuredCategories, equipmentGroup]
   );
 
   const [lines, setLines] = useState<DraftLine[]>([
@@ -113,6 +140,26 @@ export function EquipmentFormView({
       note: '',
     },
   ]);
+
+  const handleSelectEquipmentGroup = (nextGroup: HeadUnit) => {
+    setEquipmentGroup(nextGroup);
+    const nextGroupItems = activeInventory.filter(
+      (eq) => getCategoryHeadUnit(eq.category, configuredCategories) === nextGroup
+    );
+    if (nextGroupItems.length > 0) {
+      setLines((prev) =>
+        prev.map((line, index) => {
+          const stillInGroup = nextGroupItems.some((eq) => eq.id === line.equipmentId);
+          if (stillInGroup) return line;
+          const firstAvailable = nextGroupItems.find((eq) => eq.availableQty > 0) || nextGroupItems[0];
+          return {
+            ...line,
+            equipmentId: index === 0 ? firstAvailable?.id ?? '' : '',
+          };
+        })
+      );
+    }
+  };
 
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -218,6 +265,7 @@ export function EquipmentFormView({
       await Promise.resolve(
         onSubmit({
           type: 'equipment',
+          equipmentGroup,
           requester:
             requesterType === 'teacher'
               ? {
@@ -608,15 +656,15 @@ export function EquipmentFormView({
           </div>
         </section>
 
-        {/* Section 3: Equipment Selection Table */}
+        {/* Section 3: Equipment Group & Selection Table */}
         <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-6 py-4 bg-white border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-[#0F294A]">
-                3. รายการอุปกรณ์ที่ขอยืม
+                3. หมวดหมู่คำร้องและรายการอุปกรณ์ที่ขอยืม
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                เลือกจากคลังอุปกรณ์ในระบบ สามารถเพิ่มได้หลายรายการ
+                เลือกหมวดหมู่คำร้องเพื่อแยกสายอนุมัติตามหัวหน้ากลุ่มงาน และเลือกอุปกรณ์จากคลัง
               </p>
             </div>
             <button
@@ -628,7 +676,58 @@ export function EquipmentFormView({
               <span>เพิ่มรายการอุปกรณ์</span>
             </button>
           </div>
-          <div className="p-6">
+          <div className="p-6 space-y-5">
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#0F294A]">
+                หมวดหมู่ของคำร้องขอใช้ <span className="text-red-600">*</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="หมวดหมู่ของคำร้องขอใช้อุปกรณ์">
+                {(['media_head', 'av_head'] as const).map((unit) => {
+                  const selected = equipmentGroup === unit;
+                  const headName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+                  const headTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+                  return (
+                    <button
+                      key={unit}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => handleSelectEquipmentGroup(unit)}
+                      className={`p-3.5 rounded-xl border text-left transition-all duration-150 cursor-pointer ${
+                        selected
+                          ? 'bg-[#F1FAFF] border-[#009EF7] ring-2 ring-[#009EF7]/20'
+                          : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-sm font-semibold text-[#131540]">
+                          {EQUIPMENT_GROUP_LABELS[unit]}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                            selected
+                              ? 'bg-[#131540] text-white'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {selected ? 'เลือกอยู่' : 'เลือกกลุ่มนี้'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 mt-1">
+                        ผู้อนุมัติ: {headTitle || getHeadUnitLabel(unit)}
+                        {headName ? ` (${headName})` : ''}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {!hasExactGroupItems && activeInventory.length > 0 && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  ยังไม่มีรายการอุปกรณ์ในหมวดหมู่ของ {getEquipmentGroupLabel(equipmentGroup)} โดยตรง จึงแสดงรายการอุปกรณ์ทั้งหมดที่มีในคลังให้เลือกใช้งาน
+                </p>
+              )}
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-slate-600 text-xs border-y border-slate-200">
@@ -658,13 +757,13 @@ export function EquipmentFormView({
                             className="w-full min-w-[240px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
                           >
                             <option value="">-- เลือกอุปกรณ์จากคลัง --</option>
-                            {activeInventory.map((item) => (
+                            {groupInventory.map((item) => (
                               <option
                                 key={item.id}
                                 value={item.id}
                                 disabled={item.availableQty <= 0}
                               >
-                                [{item.code}] {item.name} (คงเหลือ {item.availableQty}/{item.totalQty}{' '}
+                                [{item.code}] {item.name} · {item.category} (คงเหลือ {item.availableQty}/{item.totalQty}{' '}
                                 {item.unit})
                               </option>
                             ))}

@@ -5,6 +5,7 @@ import {
   formatThaiDateFull,
   formatTimeRange,
   formatThaiDateTime,
+  getEquipmentGroupLabel,
   getHeadUnitLabel,
   getSignatureSizeClasses,
   getStudioSlots,
@@ -92,7 +93,9 @@ export function PrintPreviewModal({
   onClose,
 }: PrintPreviewModalProps) {
   const isEquipment = request.type === 'equipment';
-  const assignedUnit = request.staffReview?.assignedHeadUnit || 'media_head';
+  const assignedUnit =
+    request.staffReview?.assignedHeadUnit ||
+    (isEquipment ? request.equipmentGroup || 'media_head' : 'media_head');
   const defaultHeadName =
     assignedUnit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
   const defaultHeadTitle =
@@ -166,7 +169,12 @@ export function PrintPreviewModal({
       })
     : { mode: 'pending' as const, signatureSize: 'md' as const };
 
-  const returnStaffTitle = settings.staffOfficerTitle || 'เจ้าหน้าที่สื่อและโสตฯ';
+  const staffDisplayTitle =
+    request.staffReview?.reviewedByTitle || settings.staffOfficerTitle || 'เจ้าหน้าที่สื่อและโสตฯ';
+  const returnStaffTitle =
+    (isEquipment ? request.returnInfo?.staffCheckedByTitle : undefined) ||
+    settings.staffOfficerTitle ||
+    'เจ้าหน้าที่สื่อและโสตฯ';
   const returnHeadTitle =
     (isEquipment ? request.returnInfo?.headAcknowledgedTitle : undefined) ||
     headTitle ||
@@ -312,6 +320,10 @@ export function PrintPreviewModal({
                   ส่วนที่ 2 รายละเอียดการขอยืมและรายการอุปกรณ์
                 </div>
                 <div className="grid grid-cols-2 gap-x-5 gap-y-0.5 text-[13.5px] leading-[1.35] pl-1.5 break-inside-avoid print-break-avoid">
+                  <div className="col-span-2">
+                    <span className="font-semibold">หมวดหมู่คำร้อง:</span>{' '}
+                    {getEquipmentGroupLabel(assignedUnit)} ({headTitle || getHeadUnitLabel(assignedUnit)})
+                  </div>
                   <div className="col-span-2">
                     <span className="font-semibold">วัตถุประสงค์ที่ยืม:</span> {request.purpose}
                   </div>
@@ -467,9 +479,7 @@ export function PrintPreviewModal({
                 <div className="text-center space-y-0.5 pt-0.5">
                   <SignatureSlot state={staffSigState} compact />
                   <div>({staffDisplayName || '...................................'})</div>
-                  <div className="text-[11.5px] text-slate-600">
-                    {settings.staffOfficerTitle}
-                  </div>
+                  <div className="text-[11.5px] text-slate-600">{staffDisplayTitle}</div>
                 </div>
               </div>
 

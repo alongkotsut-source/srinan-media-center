@@ -1,5 +1,6 @@
 import type {
   AuthorizedAccount,
+  EquipmentCategoryConfig,
   EquipmentItem,
   EquipmentRequest,
   HeadUnit,
@@ -11,6 +12,7 @@ import type {
   ServiceRequest,
   SignatureSize,
   StudioRequest,
+  SystemSettings,
   TimeSlot,
   UserRole,
 } from '../types';
@@ -944,7 +946,8 @@ export function buildImportantAlerts(
       }
       if (role === 'head') {
         const assignedUnit: HeadUnit =
-          r.staffReview?.assignedHeadUnit || (r.type === 'studio' ? 'media_head' : 'av_head');
+          r.staffReview?.assignedHeadUnit ||
+          (r.type === 'studio' ? 'media_head' : r.equipmentGroup || 'media_head');
         return (
           (r.status === 'pending_head' || r.status === 'return_pending_head') &&
           assignedUnit === headUnit
@@ -1485,6 +1488,247 @@ export function resolveSavedRequesterInfo(params: {
   }
   return null;
 }
+
+export const EQUIPMENT_GROUP_LABELS: Record<HeadUnit, string> = {
+  media_head: 'กลุ่มอุปกรณ์งานสื่อ',
+  av_head: 'กลุ่มอุปกรณ์งานโสต',
+};
+
+export function getEquipmentGroupLabel(unit?: HeadUnit): string {
+  return unit === 'av_head'
+    ? EQUIPMENT_GROUP_LABELS.av_head
+    : EQUIPMENT_GROUP_LABELS.media_head;
+}
+
+export const FALLBACK_EQUIPMENT_CATEGORIES: EquipmentCategoryConfig[] = [
+  { id: 'cat-camera', name: 'กล้องถ่ายภาพและวิดีโอ', headUnit: 'media_head' },
+  { id: 'cat-computer', name: 'แท็บเล็ตและคอมพิวเตอร์', headUnit: 'media_head' },
+  { id: 'cat-rig', name: 'อุปกรณ์เสริมถ่ายทำ', headUnit: 'media_head' },
+  { id: 'cat-audio', name: 'อุปกรณ์บันทึกเสียง', headUnit: 'av_head' },
+  { id: 'cat-lighting', name: 'อุปกรณ์จัดแสง', headUnit: 'av_head' },
+  { id: 'cat-projector', name: 'เครื่องฉายและจอภาพ', headUnit: 'av_head' },
+];
+
+export function sanitizeEquipmentCategories(
+  rawCategories?: Array<Partial<EquipmentCategoryConfig>> | null
+): EquipmentCategoryConfig[] {
+  if (!Array.isArray(rawCategories)) return [];
+  const seenNames = new Set<string>();
+  const result: EquipmentCategoryConfig[] = [];
+  rawCategories.forEach((cat, idx) => {
+    const cleanName = typeof cat?.name === 'string' ? cat.name.trim() : '';
+    if (!cleanName || seenNames.has(cleanName.toLowerCase())) return;
+    seenNames.add(cleanName.toLowerCase());
+    const cleanId =
+      typeof cat?.id === 'string' && cat.id.trim()
+        ? cat.id.trim()
+        : `cat-${idx + 1}-${cleanName.slice(0, 12)}`;
+    const unit: HeadUnit = cat?.headUnit === 'av_head' ? 'av_head' : 'media_head';
+    result.push({
+      id: cleanId,
+      name: cleanName,
+      headUnit: unit,
+    });
+  });
+  return result;
+}
+
+export function resolveEquipmentCategories(
+  settings?: Pick<SystemSettings, 'equipmentCategories'> | null
+): EquipmentCategoryConfig[] {
+  const sanitized = sanitizeEquipmentCategories(settings?.equipmentCategories);
+  return sanitized.length > 0 ? sanitized : FALLBACK_EQUIPMENT_CATEGORIES;
+}
+
+export function getCategoryHeadUnit(
+  categoryName: string,
+  categories: EquipmentCategoryConfig[]
+): HeadUnit {
+  const clean = categoryName.trim().toLowerCase();
+  if (!clean) return 'media_head';
+  const exact = categories.find((cat) => cat.name.trim().toLowerCase() === clean);
+  if (exact) return exact.headUnit;
+  if (
+    clean.includes('เสียง') ||
+    clean.includes('แสง') ||
+    clean.includes('ฉาย') ||
+    clean.includes('โสต')
+  ) {
+    return 'av_head';
+  }
+  return 'media_head';
+}
+
+export function inferEquipmentGroupFromItems(
+  items: Pick<RequestedEquipmentLine, 'equipmentId'>[],
+  inventory: Pick<EquipmentItem, 'id' | 'category'>[],
+  categories: EquipmentCategoryConfig[]
+): HeadUnit {
+  let avCount = 0;
+  let mediaCount = 0;
+  for (const line of items) {
+    const eq = inventory.find((item) => item.id === line.equipmentId);
+    if (!eq) continue;
+    const unit = getCategoryHeadUnit(eq.category, categories);
+    if (unit === 'av_head') {
+      avCount += 1;
+    } else {
+      mediaCount += 1;
+    }
+  }
+  return avCount > mediaCount ? 'av_head' : 'media_head';
+}
+
+export function resolveEquipmentRequestHeadUnit(
+  request: EquipmentRequest,
+  inventory: Pick<EquipmentItem, 'id' | 'category'>[],
+  categories: EquipmentCategoryConfig[]
+): HeadUnit {
+  if (request.staffReview?.assignedHeadUnit) {
+    return request.staffReview.assignedHeadUnit;
+  }
+  if (request.equipmentGroup === 'av_head' || request.equipmentGroup === 'media_head') {
+    return request.equipmentGroup;
+  }
+  return inferEquipmentGroupFromItems(request.items, inventory, categories);
+}
+
+export interface RoleSignatoryHolder {
+  email?: string;
+  displayName: string;
+  title?: string;
+  role: UserRole;
+  headDepartment?: HeadUnit;
+}
+
+export function syncSignatoriesFromUsers<T extends Pick<
+  SystemSettings,
+  | 'staffOfficerName'
+  | 'staffOfficerTitle'
+  | 'mediaHeadName'
+  | 'mediaHeadTitle'
+  | 'avHeadName'
+  | 'avHeadTitle'
+>>(users: RoleSignatoryHolder[], currentSettings: T): T {
+  const staffHolder = users.find((u) => u.role === 'staff' && u.displayName?.trim());
+  const mediaHeadHolder = users.find(
+    (u) => u.role === 'head' && (u.headDepartment ?? 'media_head') === 'media_head' && u.displayName?.trim()
+  );
+  const avHeadHolder = users.find(
+    (u) => u.role === 'head' && u.headDepartment === 'av_head' && u.displayName?.trim()
+  );
+
+  return {
+    ...currentSettings,
+    staffOfficerName: staffHolder ? staffHolder.displayName.trim() : currentSettings.staffOfficerName,
+    staffOfficerTitle: staffHolder
+      ? staffHolder.title?.trim() || currentSettings.staffOfficerTitle || 'เจ้าหน้าที่สื่อและโสตทัศนศึกษา'
+      : currentSettings.staffOfficerTitle,
+    mediaHeadName: mediaHeadHolder ? mediaHeadHolder.displayName.trim() : currentSettings.mediaHeadName,
+    mediaHeadTitle: mediaHeadHolder
+      ? mediaHeadHolder.title?.trim() || currentSettings.mediaHeadTitle || 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ'
+      : currentSettings.mediaHeadTitle,
+    avHeadName: avHeadHolder ? avHeadHolder.displayName.trim() : currentSettings.avHeadName,
+    avHeadTitle: avHeadHolder
+      ? avHeadHolder.title?.trim() || currentSettings.avHeadTitle || 'หัวหน้างานโสตทัศนศึกษา'
+      : currentSettings.avHeadTitle,
+  };
+}
+
+export function resolveRoleSignatory(params: {
+  targetRole: 'staff' | 'head';
+  unit?: HeadUnit;
+  users: RoleSignatoryHolder[];
+  settings: Pick<
+    SystemSettings,
+    | 'staffOfficerName'
+    | 'staffOfficerTitle'
+    | 'mediaHeadName'
+    | 'mediaHeadTitle'
+    | 'avHeadName'
+    | 'avHeadTitle'
+  >;
+  actingUser?: {
+    email?: string;
+    name: string;
+    title: string;
+    actualRole: UserRole;
+    actualHeadUnit?: HeadUnit;
+  };
+}): { name: string; title: string } {
+  const { targetRole, unit = 'media_head', users, settings, actingUser } = params;
+
+  if (targetRole === 'staff') {
+    const cleanActorEmail = normalizeEmailKey(actingUser?.email);
+    if (actingUser && actingUser.actualRole === 'staff' && actingUser.name.trim()) {
+      const matched = users.find((u) => normalizeEmailKey(u.email) === cleanActorEmail);
+      return {
+        name: matched?.displayName?.trim() || actingUser.name.trim(),
+        title:
+          matched?.title?.trim() ||
+          actingUser.title.trim() ||
+          settings.staffOfficerTitle ||
+          'เจ้าหน้าที่สื่อและโสตทัศนศึกษา',
+      };
+    }
+    const assignedStaff = users.find((u) => u.role === 'staff' && u.displayName?.trim());
+    if (assignedStaff) {
+      return {
+        name: assignedStaff.displayName.trim(),
+        title:
+          assignedStaff.title?.trim() ||
+          settings.staffOfficerTitle ||
+          'เจ้าหน้าที่สื่อและโสตทัศนศึกษา',
+      };
+    }
+    return {
+      name: settings.staffOfficerName?.trim() || actingUser?.name?.trim() || '',
+      title: settings.staffOfficerTitle?.trim() || 'เจ้าหน้าที่สื่อและโสตทัศนศึกษา',
+    };
+  }
+
+  const cleanActorEmail = normalizeEmailKey(actingUser?.email);
+  if (
+    actingUser &&
+    actingUser.actualRole === 'head' &&
+    (actingUser.actualHeadUnit ?? 'media_head') === unit &&
+    actingUser.name.trim()
+  ) {
+    const matched = users.find((u) => normalizeEmailKey(u.email) === cleanActorEmail);
+    const defaultHeadTitle =
+      unit === 'av_head'
+        ? settings.avHeadTitle || 'หัวหน้างานโสตทัศนศึกษา'
+        : settings.mediaHeadTitle || 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ';
+    return {
+      name: matched?.displayName?.trim() || actingUser.name.trim(),
+      title: matched?.title?.trim() || actingUser.title.trim() || defaultHeadTitle,
+    };
+  }
+
+  const assignedHead = users.find(
+    (u) => u.role === 'head' && (u.headDepartment ?? 'media_head') === unit && u.displayName?.trim()
+  );
+  if (assignedHead) {
+    const defaultHeadTitle =
+      unit === 'av_head'
+        ? settings.avHeadTitle || 'หัวหน้างานโสตทัศนศึกษา'
+        : settings.mediaHeadTitle || 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ';
+    return {
+      name: assignedHead.displayName.trim(),
+      title: assignedHead.title?.trim() || defaultHeadTitle,
+    };
+  }
+
+  const settingsName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
+  const settingsTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+  return {
+    name: settingsName?.trim() || actingUser?.name?.trim() || '',
+    title:
+      settingsTitle?.trim() ||
+      (unit === 'av_head' ? 'หัวหน้างานโสตทัศนศึกษา' : 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ'),
+  };
+}
+
 
 
 

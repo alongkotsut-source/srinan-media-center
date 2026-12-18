@@ -84,7 +84,11 @@ import {
   canEditRequest,
   generateDocNumber,
   getAllowedTabsForRole,
+  resolveEquipmentCategories,
+  resolveEquipmentRequestHeadUnit,
+  resolveRoleSignatory,
   resolveSavedRequesterInfo,
+  syncSignatoriesFromUsers,
 } from './utils/workflow';
 import { AnalyticsView } from './components/AnalyticsView';
 import { DashboardView } from './components/DashboardView';
@@ -165,6 +169,7 @@ function mergeSystemSettings(partial: Partial<SystemSettings> | null): SystemSet
       partial.academicYears && partial.academicYears.length > 0
         ? partial.academicYears
         : DEFAULT_SYSTEM_SETTINGS.academicYears,
+    equipmentCategories: resolveEquipmentCategories(partial),
     activeAcademicYear: partial.activeAcademicYear || DEFAULT_SYSTEM_SETTINGS.activeAcademicYear,
     workingHoursStart: partial.workingHoursStart || DEFAULT_SYSTEM_SETTINGS.workingHoursStart,
     workingHoursEnd: partial.workingHoursEnd || DEFAULT_SYSTEM_SETTINGS.workingHoursEnd,
@@ -858,12 +863,24 @@ export default function App() {
     note: string
   ) => {
     const nowIso = new Date().toISOString().slice(0, 16);
+    const staffSig = resolveRoleSignatory({
+      targetRole: 'staff',
+      users: managedUsers,
+      settings,
+      actingUser: {
+        email: currentUser.email,
+        name: currentUser.name,
+        title: currentUser.title,
+        actualRole,
+      },
+    });
     try {
       await updateRequestInFirestore(requestId, {
         status: 'pending_head',
         staffReview: {
-          reviewedBy: currentUser.name || settings.staffOfficerName,
+          reviewedBy: staffSig.name || settings.staffOfficerName,
           reviewedByEmail: currentUser.email,
+          reviewedByTitle: staffSig.title,
           reviewedAt: nowIso,
           decision: 'forwarded',
           assignedHeadUnit,
@@ -880,12 +897,24 @@ export default function App() {
 
   const handleStaffReject = async (requestId: string, reason: string) => {
     const nowIso = new Date().toISOString().slice(0, 16);
+    const staffSig = resolveRoleSignatory({
+      targetRole: 'staff',
+      users: managedUsers,
+      settings,
+      actingUser: {
+        email: currentUser.email,
+        name: currentUser.name,
+        title: currentUser.title,
+        actualRole,
+      },
+    });
     try {
       await updateRequestInFirestore(requestId, {
         status: 'rejected',
         staffReview: {
-          reviewedBy: currentUser.name || settings.staffOfficerName,
+          reviewedBy: staffSig.name || settings.staffOfficerName,
           reviewedByEmail: currentUser.email,
+          reviewedByTitle: staffSig.title,
           reviewedAt: nowIso,
           decision: 'rejected',
           note: reason,
@@ -903,11 +932,25 @@ export default function App() {
     const target = requests.find((r) => r.id === requestId);
     if (!target) return;
 
+    const configuredCategories = resolveEquipmentCategories(settings);
     const unit: HeadUnit =
-      target.staffReview?.assignedHeadUnit || (target.type === 'studio' ? 'media_head' : headUnit);
-    const approverName =
-      (unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName) || currentUser.name;
-    const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+      target.staffReview?.assignedHeadUnit ||
+      (target.type === 'studio'
+        ? 'media_head'
+        : resolveEquipmentRequestHeadUnit(target, inventory, configuredCategories));
+    const headSig = resolveRoleSignatory({
+      targetRole: 'head',
+      unit,
+      users: managedUsers,
+      settings,
+      actingUser: {
+        email: currentUser.email,
+        name: currentUser.name,
+        title: currentUser.title,
+        actualRole,
+        actualHeadUnit: finalAccess.headDepartment,
+      },
+    });
     const nowIso = new Date().toISOString().slice(0, 16);
 
     try {
@@ -916,9 +959,9 @@ export default function App() {
         {
           status: target.type === 'equipment' ? 'borrowed' : 'approved',
           headApproval: {
-            approvedBy: approverName,
+            approvedBy: headSig.name,
             approvedByEmail: currentUser.email,
-            approverTitle,
+            approverTitle: headSig.title,
             headUnit: unit,
             approvedAt: nowIso,
             decision: 'approved',
@@ -942,19 +985,34 @@ export default function App() {
   const handleHeadReject = async (requestId: string, reason: string) => {
     const target = requests.find((r) => r.id === requestId);
     if (!target) return;
-    const unit: HeadUnit = target.staffReview?.assignedHeadUnit || headUnit;
-    const approverName =
-      (unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName) || currentUser.name;
-    const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+    const configuredCategories = resolveEquipmentCategories(settings);
+    const unit: HeadUnit =
+      target.staffReview?.assignedHeadUnit ||
+      (target.type === 'studio'
+        ? 'media_head'
+        : resolveEquipmentRequestHeadUnit(target, inventory, configuredCategories));
+    const headSig = resolveRoleSignatory({
+      targetRole: 'head',
+      unit,
+      users: managedUsers,
+      settings,
+      actingUser: {
+        email: currentUser.email,
+        name: currentUser.name,
+        title: currentUser.title,
+        actualRole,
+        actualHeadUnit: finalAccess.headDepartment,
+      },
+    });
     const nowIso = new Date().toISOString().slice(0, 16);
 
     try {
       await updateRequestInFirestore(requestId, {
         status: 'rejected',
         headApproval: {
-          approvedBy: approverName,
+          approvedBy: headSig.name,
           approvedByEmail: currentUser.email,
-          approverTitle,
+          approverTitle: headSig.title,
           headUnit: unit,
           approvedAt: nowIso,
           decision: 'rejected',
@@ -995,13 +1053,25 @@ export default function App() {
     const target = requests.find((r) => r.id === requestId);
     if (!target || target.type !== 'equipment') return;
     const nowIso = new Date().toISOString().slice(0, 16);
+    const staffSig = resolveRoleSignatory({
+      targetRole: 'staff',
+      users: managedUsers,
+      settings,
+      actingUser: {
+        email: currentUser.email,
+        name: currentUser.name,
+        title: currentUser.title,
+        actualRole,
+      },
+    });
     try {
       await updateRequestInFirestore(requestId, {
         status: 'return_pending_head',
         returnInfo: {
           ...target.returnInfo,
-          staffCheckedBy: currentUser.name || settings.staffOfficerName,
+          staffCheckedBy: staffSig.name || settings.staffOfficerName,
           staffCheckedByEmail: currentUser.email,
+          staffCheckedByTitle: staffSig.title,
           staffCheckedAt: nowIso,
           condition,
           staffNote: note,
@@ -1019,10 +1089,23 @@ export default function App() {
     const target = requests.find((r) => r.id === requestId);
     if (!target || target.type !== 'equipment') return;
 
-    const unit: HeadUnit = target.staffReview?.assignedHeadUnit || headUnit;
-    const approverName =
-      (unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName) || currentUser.name;
-    const approverTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
+    const configuredCategories = resolveEquipmentCategories(settings);
+    const unit: HeadUnit =
+      target.staffReview?.assignedHeadUnit ||
+      resolveEquipmentRequestHeadUnit(target, inventory, configuredCategories);
+    const headSig = resolveRoleSignatory({
+      targetRole: 'head',
+      unit,
+      users: managedUsers,
+      settings,
+      actingUser: {
+        email: currentUser.email,
+        name: currentUser.name,
+        title: currentUser.title,
+        actualRole,
+        actualHeadUnit: finalAccess.headDepartment,
+      },
+    });
     const nowIso = new Date().toISOString().slice(0, 16);
 
     try {
@@ -1032,9 +1115,9 @@ export default function App() {
           status: 'returned',
           returnInfo: {
             ...target.returnInfo,
-            headAcknowledgedBy: approverName,
+            headAcknowledgedBy: headSig.name,
             headAcknowledgedByEmail: currentUser.email,
-            headAcknowledgedTitle: approverTitle,
+            headAcknowledgedTitle: headSig.title,
             headAcknowledgedAt: nowIso,
             headSignatureDataUrl: userProfile?.signatureDataUrl,
             headSignatureSize: userProfile?.signatureSize,
@@ -1148,6 +1231,35 @@ export default function App() {
     }
   };
 
+  const syncUsersIntoSettings = async (nextUsers: FirestoreUserProfile[]) => {
+    const synced = syncSignatoriesFromUsers(nextUsers, settings);
+    const hasChanged =
+      synced.staffOfficerName !== settings.staffOfficerName ||
+      synced.staffOfficerTitle !== settings.staffOfficerTitle ||
+      synced.mediaHeadName !== settings.mediaHeadName ||
+      synced.mediaHeadTitle !== settings.mediaHeadTitle ||
+      synced.avHeadName !== settings.avHeadName ||
+      synced.avHeadTitle !== settings.avHeadTitle;
+    if (!hasChanged) return;
+    try {
+      await saveSystemSettingsToFirestore(synced);
+      setSettings(synced);
+    } catch (err) {
+      console.warn('Could not sync updated user signatories to settings/system:', err);
+    }
+  };
+
+  const handleRenameEquipmentCategory = async (oldName: string, newName: string) => {
+    const affected = inventory.filter((item) => item.category === oldName);
+    for (const item of affected) {
+      try {
+        await updateEquipmentInFirestore(item.id, { category: newName });
+      } catch (err) {
+        console.warn(`Could not propagate renamed category to equipment ${item.id}:`, err);
+      }
+    }
+  };
+
   const handleUpsertUserRole = async (params: {
     email: string;
     displayName: string;
@@ -1159,6 +1271,19 @@ export default function App() {
     const emailKey = normalizeEmailKey(params.email);
     try {
       await upsertUserRoleInFirestore(params);
+      const nextUsers: FirestoreUserProfile[] = [
+        ...managedUsers.filter((u) => normalizeEmailKey(u.email) !== emailKey),
+        {
+          email: emailKey,
+          displayName: params.displayName,
+          photoURL: '',
+          role: params.role,
+          headDepartment: params.role === 'head' ? params.headDepartment : undefined,
+          title: params.title,
+          department: params.department,
+        },
+      ];
+      await syncUsersIntoSettings(nextUsers);
       showToast(
         `บันทึกสิทธิ์ ${emailKey} เป็น ${ROLE_LABELS[params.role]} ลงคอลเลกชัน users เรียบร้อยแล้ว`
       );
@@ -1173,6 +1298,8 @@ export default function App() {
     const emailKey = normalizeEmailKey(email);
     try {
       await deleteUserRoleFromFirestore(emailKey);
+      const nextUsers = managedUsers.filter((u) => normalizeEmailKey(u.email) !== emailKey);
+      await syncUsersIntoSettings(nextUsers);
       showToast(`ลบเอกสารสิทธิ์ของ ${emailKey} ออกจากคอลเลกชัน users เรียบร้อยแล้ว`);
       return true;
     } catch (error) {
@@ -1214,13 +1341,24 @@ export default function App() {
   };
 
   const visibleNavItems = NAV_ITEMS.filter((item) => allowedTabs.includes(item.tab));
+  const configuredCategories = useMemo(
+    () => resolveEquipmentCategories(settings),
+    [settings]
+  );
 
   const pendingActionCount = scopedRequests.filter((req) => {
     if (role === 'staff') {
       return req.status === 'pending_staff' || req.status === 'return_pending_staff';
     }
     if (role === 'head') {
-      return req.status === 'pending_head' || req.status === 'return_pending_head';
+      const assignedUnit: HeadUnit =
+        req.type === 'studio'
+          ? req.staffReview?.assignedHeadUnit || 'media_head'
+          : resolveEquipmentRequestHeadUnit(req, inventory, configuredCategories);
+      return (
+        (req.status === 'pending_head' || req.status === 'return_pending_head') &&
+        assignedUnit === effectiveHeadUnit
+      );
     }
     if (role === 'admin') {
       return (
@@ -1935,6 +2073,7 @@ export default function App() {
               {activeTab === 'requests' && (
                 <RequestsCenterView
                   requests={scopedRequests}
+                  inventory={inventory}
                   role={role}
                   headUnit={effectiveHeadUnit}
                   canSwitchHeadUnit={actualRole === 'admin'}
@@ -1960,6 +2099,7 @@ export default function App() {
                 <InventoryView
                   inventory={inventory}
                   requests={requests}
+                  settings={settings}
                   onAddEquipment={handleAddEquipment}
                   onUpdateEquipment={handleUpdateEquipment}
                   onDeleteEquipment={handleDeleteEquipment}
@@ -1992,6 +2132,7 @@ export default function App() {
                     });
                   }}
                   onSaveSettings={handleSaveSettings}
+                  onRenameEquipmentCategory={handleRenameEquipmentCategory}
                   onUpsertUserRole={handleUpsertUserRole}
                   onDeleteUserRole={handleDeleteUserRole}
                 />
@@ -2042,6 +2183,7 @@ export default function App() {
             request={editTarget}
             inventory={inventory}
             academicYears={settings.academicYears}
+            settings={settings}
             canChangeStatus={role === 'admin' || role === 'head'}
             onSave={handleUpdateRequest}
             onClose={() => setEditTarget(null)}

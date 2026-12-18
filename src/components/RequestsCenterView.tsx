@@ -19,6 +19,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  EquipmentItem,
   EquipmentRequest,
   HeadUnit,
   NavTab,
@@ -34,6 +35,7 @@ import {
   formatThaiDate,
   formatThaiDateTime,
   formatTimeRange,
+  getEquipmentGroupLabel,
   getHeadUnitLabel,
   getStatusLabel,
   getStudioSlots,
@@ -42,11 +44,14 @@ import {
   isRequestCompletedOrPast,
   isStaffOrHigher,
   paginateItems,
+  resolveEquipmentCategories,
+  resolveEquipmentRequestHeadUnit,
 } from '../utils/workflow';
 import { PaginationBar } from './PaginationBar';
 
 interface RequestsCenterViewProps {
   requests: ServiceRequest[];
+  inventory?: EquipmentItem[];
   role: UserRole;
   headUnit: HeadUnit;
   canSwitchHeadUnit?: boolean;
@@ -161,6 +166,7 @@ function buildSteps(req: ServiceRequest): StepDef[] {
 
 export function RequestsCenterView({
   requests,
+  inventory = [],
   role,
   headUnit,
   canSwitchHeadUnit = false,
@@ -211,6 +217,11 @@ export function RequestsCenterView({
     }
   };
 
+  const configuredCategories = useMemo(
+    () => resolveEquipmentCategories(settings),
+    [settings]
+  );
+
   const canManageAll = isStaffOrHigher(role);
   const today = useMemo(() => new Date(), []);
 
@@ -222,7 +233,18 @@ export function RequestsCenterView({
     if (role === 'staff' || role === 'admin') {
       if (req.status === 'pending_staff' || req.status === 'return_pending_staff') return true;
     }
-    if (role === 'head' || role === 'admin') {
+    if (role === 'head') {
+      const targetUnit: HeadUnit =
+        req.type === 'studio'
+          ? req.staffReview?.assignedHeadUnit || 'media_head'
+          : resolveEquipmentRequestHeadUnit(req, inventory, configuredCategories);
+      if (
+        (req.status === 'pending_head' || req.status === 'return_pending_head') &&
+        targetUnit === headUnit
+      ) {
+        return true;
+      }
+    } else if (role === 'admin') {
       if (req.status === 'pending_head' || req.status === 'return_pending_head') return true;
     }
     if (role === 'user' || role === 'admin') {
@@ -481,9 +503,12 @@ export function RequestsCenterView({
           {paginated.items.map((req) => {
             const steps = buildSteps(req);
             const overdue = req.type === 'equipment' && isEquipmentOverdue(req, today);
+            const defaultEqUnit: HeadUnit =
+              req.type === 'equipment'
+                ? resolveEquipmentRequestHeadUnit(req, inventory, configuredCategories)
+                : 'media_head';
             const assignedUnit: HeadUnit =
-              req.staffReview?.assignedHeadUnit ||
-              (req.type === 'studio' ? 'media_head' : 'media_head');
+              req.staffReview?.assignedHeadUnit || defaultEqUnit;
 
             const canStaffReview =
               (role === 'staff' || role === 'admin') && req.status === 'pending_staff';
@@ -517,7 +542,7 @@ export function RequestsCenterView({
                 : null;
 
             const currentNote = noteById[req.id] ?? '';
-            const selectedRouteUnit = staffHeadChoice[req.id] ?? 'media_head';
+            const selectedRouteUnit = staffHeadChoice[req.id] ?? defaultEqUnit;
             const selectedReturnCond = returnCondById[req.id] ?? 'complete';
             const cardError = inlineErrorById[req.id];
             const completedOrPast = isRequestCompletedOrPast(req, today);
@@ -568,6 +593,20 @@ export function RequestsCenterView({
                           ? 'ขอยืมอุปกรณ์สื่อเทคโนโลยี (ศน.ศส.01)'
                           : 'ขอใช้ห้องสตูดิโอ (ศน.ศส.02)'}
                       </span>
+                      {req.type === 'equipment' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                              defaultEqUnit === 'av_head'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-sky-50 text-[#1D63B8] border border-sky-200'
+                            }`}
+                          >
+                            {getEquipmentGroupLabel(defaultEqUnit)}
+                          </span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span className="font-medium text-slate-700 tabular-nums">
                         ปีการศึกษา {req.academicYear}
@@ -915,7 +954,7 @@ export function RequestsCenterView({
                             htmlFor={`route-${req.id}`}
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            เลือกสายอนุมัติ (ส่งต่อหัวหน้างานฯ)
+                            สายอนุมัติตามหมวดหมู่คำร้อง (ส่งต่อหัวหน้างานฯ)
                           </label>
                           <select
                             id={`route-${req.id}`}
@@ -929,11 +968,11 @@ export function RequestsCenterView({
                             className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                           >
                             <option value="media_head">
-                              หัวหน้างานศูนย์พัฒนาสื่อฯ
+                              {settings.mediaHeadTitle || getHeadUnitLabel('media_head')}
                               {settings.mediaHeadName ? ` (${settings.mediaHeadName})` : ''}
                             </option>
                             <option value="av_head">
-                              หัวหน้างานโสตทัศนศึกษา
+                              {settings.avHeadTitle || getHeadUnitLabel('av_head')}
                               {settings.avHeadName ? ` (${settings.avHeadName})` : ''}
                             </option>
                           </select>
