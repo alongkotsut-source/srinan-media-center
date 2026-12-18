@@ -154,6 +154,10 @@ export function InventoryView({
   const [modalHistoryPage, setModalHistoryPage] = useState(1);
   const [modalHistoryPageSize, setModalHistoryPageSize] = useState(5);
 
+  // Equipment inventory pagination
+  const [eqPage, setEqPage] = useState(1);
+  const [eqPageSize, setEqPageSize] = useState(10);
+
   // Full Equipment Borrow History tab filters & pagination
   const [eqHistorySearch, setEqHistorySearch] = useState('');
   const [eqHistoryStatusFilter, setEqHistoryStatusFilter] = useState<
@@ -161,6 +165,10 @@ export function InventoryView({
   >('all');
   const [eqHistoryPage, setEqHistoryPage] = useState(1);
   const [eqHistoryPageSize, setEqHistoryPageSize] = useState(5);
+
+  // Studio rooms directory pagination
+  const [studioRoomsPage, setStudioRoomsPage] = useState(1);
+  const [studioRoomsPageSize, setStudioRoomsPageSize] = useState(5);
 
   // Studio history pagination
   const [studioPage, setStudioPage] = useState(1);
@@ -186,6 +194,11 @@ export function InventoryView({
     });
   }, [inventory, search, categoryFilter, visibilityFilter]);
 
+  const paginatedEquipment = useMemo(
+    () => paginateItems(filtered, eqPage, eqPageSize),
+    [filtered, eqPage, eqPageSize]
+  );
+
   const hiddenStudioCount = useMemo(
     () => studios.filter((room) => Boolean(room.isHidden)).length,
     [studios]
@@ -207,6 +220,11 @@ export function InventoryView({
       return true;
     });
   }, [studios, studioSearch, studioVisibilityFilter]);
+
+  const paginatedStudioRooms = useMemo(
+    () => paginateItems(filteredStudios, studioRoomsPage, studioRoomsPageSize),
+    [filteredStudios, studioRoomsPage, studioRoomsPageSize]
+  );
 
   const allEquipmentHistory = useMemo(() => {
     return requests
@@ -682,7 +700,10 @@ export function InventoryView({
                   type="search"
                   aria-label="ค้นหาอุปกรณ์"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setEqPage(1);
+                  }}
                   placeholder="ค้นหารหัสหรือชื่ออุปกรณ์..."
                   className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl bg-[#F5F8FA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#009EF7]"
                 />
@@ -691,7 +712,10 @@ export function InventoryView({
                 <select
                   aria-label="กรองตามหมวดหมู่"
                   value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setEqPage(1);
+                  }}
                   className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-[#F5F8FA] focus:outline-none focus:ring-2 focus:ring-[#009EF7]"
                 >
                   <option value="all">ทุกหมวดหมู่</option>
@@ -704,7 +728,10 @@ export function InventoryView({
                 <select
                   aria-label="กรองการแสดงผลอุปกรณ์"
                   value={visibilityFilter}
-                  onChange={(e) => setVisibilityFilter(e.target.value as VisibilityFilter)}
+                  onChange={(e) => {
+                    setVisibilityFilter(e.target.value as VisibilityFilter);
+                    setEqPage(1);
+                  }}
                   className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-[#F5F8FA] focus:outline-none focus:ring-2 focus:ring-[#009EF7]"
                 >
                   <option value="all">
@@ -736,14 +763,14 @@ export function InventoryView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {filtered.length === 0 ? (
+                    {paginatedEquipment.items.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-10 text-center text-sm text-slate-500">
                           ไม่พบรายการอุปกรณ์ตามเงื่อนไขที่ค้นหา
                         </td>
                       </tr>
                     ) : (
-                      filtered.map((item) => {
+                      paginatedEquipment.items.map((item) => {
                         const currentBorrowers = getCurrentEquipmentBorrowers(item.id, requests, now);
                         const totalHistoryCount = getEquipmentBorrowHistory(
                           item.id,
@@ -928,6 +955,26 @@ export function InventoryView({
                   </tbody>
                 </table>
               </div>
+
+              {filtered.length > 0 && (
+                <div className="p-4 border-t border-slate-100 bg-[#FAFCFE]">
+                  <PaginationBar
+                    label="แบ่งหน้าคลังอุปกรณ์"
+                    currentPage={paginatedEquipment.currentPage}
+                    totalPages={paginatedEquipment.totalPages}
+                    totalItems={paginatedEquipment.totalItems}
+                    startIndex={paginatedEquipment.startIndex}
+                    endIndex={paginatedEquipment.endIndex}
+                    pageSize={eqPageSize}
+                    pageSizeOptions={[5, 10, 20, 50, 100]}
+                    onPageChange={setEqPage}
+                    onPageSizeChange={(nextSize) => {
+                      setEqPageSize(nextSize);
+                      setEqPage(1);
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </motion.div>
         ) : subTab === 'equipment-history' ? (
@@ -1191,7 +1238,10 @@ export function InventoryView({
                       type="search"
                       aria-label="ค้นหาห้องสตูดิโอ"
                       value={studioSearch}
-                      onChange={(e) => setStudioSearch(e.target.value)}
+                      onChange={(e) => {
+                        setStudioSearch(e.target.value);
+                        setStudioRoomsPage(1);
+                      }}
                       placeholder="ค้นหารหัส ชื่อ หรือสถานที่ตั้งห้องสตูดิโอ..."
                       className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl bg-[#F5F8FA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#009EF7]"
                     />
@@ -1199,9 +1249,10 @@ export function InventoryView({
                   <select
                     aria-label="กรองการแสดงผลห้องสตูดิโอ"
                     value={studioVisibilityFilter}
-                    onChange={(e) =>
-                      setStudioVisibilityFilter(e.target.value as VisibilityFilter)
-                    }
+                    onChange={(e) => {
+                      setStudioVisibilityFilter(e.target.value as VisibilityFilter);
+                      setStudioRoomsPage(1);
+                    }}
                     className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-[#F5F8FA] focus:outline-none focus:ring-2 focus:ring-[#009EF7]"
                   >
                     <option value="all">ทุกห้อง ({studios.length})</option>
@@ -1212,14 +1263,15 @@ export function InventoryView({
                   </select>
                 </div>
 
-                {filteredStudios.length === 0 ? (
+                {paginatedStudioRooms.items.length === 0 ? (
                   <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-10 text-center text-sm text-slate-500">
                     ไม่พบห้องสตูดิโอตามเงื่อนไขที่เลือก
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-4">
-                    {filteredStudios.map((room, idx) => {
-                      const isPrimaryRoom = studios[0]?.id === room.id || idx === 0;
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4">
+                      {paginatedStudioRooms.items.map((room) => {
+                        const isPrimaryRoom = studios[0]?.id === room.id;
                       const roomLive = getStudioLiveStatusForRoom(
                         requests,
                         room.id,
@@ -1440,6 +1492,23 @@ export function InventoryView({
                         </section>
                       );
                     })}
+                    </div>
+
+                    <PaginationBar
+                      label="แบ่งหน้ารายการห้องสตูดิโอ"
+                      currentPage={paginatedStudioRooms.currentPage}
+                      totalPages={paginatedStudioRooms.totalPages}
+                      totalItems={paginatedStudioRooms.totalItems}
+                      startIndex={paginatedStudioRooms.startIndex}
+                      endIndex={paginatedStudioRooms.endIndex}
+                      pageSize={studioRoomsPageSize}
+                      pageSizeOptions={[5, 10, 20, 50]}
+                      onPageChange={setStudioRoomsPage}
+                      onPageSizeChange={(nextSize) => {
+                        setStudioRoomsPageSize(nextSize);
+                        setStudioRoomsPage(1);
+                      }}
+                    />
                   </div>
                 )}
               </div>
@@ -1672,20 +1741,23 @@ export function InventoryView({
               </div>
 
               {studioHistory.length > 0 && (
-                <PaginationBar
-                  label="แบ่งหน้าประวัติห้องสตูดิโอ"
-                  currentPage={paginatedStudio.currentPage}
-                  totalPages={paginatedStudio.totalPages}
-                  totalItems={paginatedStudio.totalItems}
-                  startIndex={paginatedStudio.startIndex}
-                  endIndex={paginatedStudio.endIndex}
-                  pageSize={studioPageSize}
-                  onPageChange={setStudioPage}
-                  onPageSizeChange={(nextSize) => {
-                    setStudioPageSize(nextSize);
-                    setStudioPage(1);
-                  }}
-                />
+                <div className="p-4 border-t border-slate-100 bg-[#FAFCFE]">
+                  <PaginationBar
+                    label="แบ่งหน้าประวัติห้องสตูดิโอ"
+                    currentPage={paginatedStudio.currentPage}
+                    totalPages={paginatedStudio.totalPages}
+                    totalItems={paginatedStudio.totalItems}
+                    startIndex={paginatedStudio.startIndex}
+                    endIndex={paginatedStudio.endIndex}
+                    pageSize={studioPageSize}
+                    pageSizeOptions={[5, 10, 20, 50, 100]}
+                    onPageChange={setStudioPage}
+                    onPageSizeChange={(nextSize) => {
+                      setStudioPageSize(nextSize);
+                      setStudioPage(1);
+                    }}
+                  />
+                </div>
               )}
             </section>
           </motion.div>
