@@ -416,6 +416,77 @@ export function isStudioRoomVisibleForBooking(room: StudioRoom): boolean {
   return !room.isHidden;
 }
 
+export interface EquipmentPickerFilterResult {
+  groupItems: EquipmentItem[];
+  hasExactGroupItems: boolean;
+  availabilityScopedItems: EquipmentItem[];
+  categories: Array<{ name: string; count: number }>;
+  filteredItems: EquipmentItem[];
+}
+
+export function filterEquipmentForPicker(params: {
+  inventory: EquipmentItem[];
+  equipmentGroup: HeadUnit;
+  configuredCategories: EquipmentCategoryConfig[];
+  availableOnly: boolean;
+  selectedCategory: string;
+  searchQuery: string;
+}): EquipmentPickerFilterResult {
+  const {
+    inventory,
+    equipmentGroup,
+    configuredCategories,
+    availableOnly,
+    selectedCategory,
+    searchQuery,
+  } = params;
+
+  const visibleActive = inventory.filter((eq) => eq.status === 'active' && !eq.isHidden);
+  const exactGroup = visibleActive.filter(
+    (eq) => getCategoryHeadUnit(eq.category, configuredCategories) === equipmentGroup
+  );
+  const hasExactGroupItems = exactGroup.length > 0;
+  const groupItems = hasExactGroupItems ? exactGroup : visibleActive;
+  const availabilityScopedItems = availableOnly
+    ? groupItems.filter((eq) => eq.availableQty > 0)
+    : groupItems;
+
+  const orderedNames: string[] = [];
+  for (const cfg of configuredCategories) {
+    if (groupItems.some((eq) => eq.category === cfg.name) && !orderedNames.includes(cfg.name)) {
+      orderedNames.push(cfg.name);
+    }
+  }
+  for (const eq of groupItems) {
+    if (eq.category && !orderedNames.includes(eq.category)) {
+      orderedNames.push(eq.category);
+    }
+  }
+
+  const categories = orderedNames.map((catName) => ({
+    name: catName,
+    count: availabilityScopedItems.filter((eq) => eq.category === catName).length,
+  }));
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredItems = availabilityScopedItems.filter((eq) => {
+    if (selectedCategory !== 'all' && eq.category !== selectedCategory) return false;
+    if (q) {
+      const haystack = `${eq.code} ${eq.name} ${eq.category}`.toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+    return true;
+  });
+
+  return {
+    groupItems,
+    hasExactGroupItems,
+    availabilityScopedItems,
+    categories,
+    filteredItems,
+  };
+}
+
 /**
  * Deducts approved equipment quantities from inventory safely.
  */

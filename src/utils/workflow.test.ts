@@ -9,6 +9,7 @@ import {
   canEditRequest,
   computeDashboardMetrics,
   deduplicateAuthorizedAccounts,
+  filterEquipmentForPicker,
   findMultiSlotStudioConflicts,
   findStudioConflict,
   formatThaiDate,
@@ -1154,3 +1155,107 @@ test('hidden equipment and multi-room studio visibility, conflict scoping, and l
   assert.equal(room2Status.inUseNow, false);
   assert.equal(room2Status.upcomingToday.length, 0);
 });
+
+test('filterEquipmentForPicker scopes by approval group, availability toggle, category pills, and search', () => {
+  const categories = [
+    { id: 'c1', name: 'กล้องถ่ายภาพและวิดีโอ', headUnit: 'media_head' as const },
+    { id: 'c2', name: 'อุปกรณ์บันทึกและสำรองข้อมูล', headUnit: 'media_head' as const },
+    { id: 'c3', name: 'ระบบเสียง', headUnit: 'av_head' as const },
+  ];
+  const pickerInventory: EquipmentItem[] = [
+    {
+      id: 'p1',
+      code: 'ศส.001',
+      name: 'กล้อง Sony Alpha A7 IV',
+      category: 'กล้องถ่ายภาพและวิดีโอ',
+      totalQty: 3,
+      availableQty: 2,
+      unit: 'ชุด',
+      status: 'active',
+    },
+    {
+      id: 'p2',
+      code: 'ศส.002',
+      name: 'Memory Card 128GB',
+      category: 'อุปกรณ์บันทึกและสำรองข้อมูล',
+      totalQty: 5,
+      availableQty: 0,
+      unit: 'แผ่น',
+      status: 'active',
+    },
+    {
+      id: 'p3',
+      code: 'ศส.003',
+      name: 'กล้องซ่อนในระบบ',
+      category: 'กล้องถ่ายภาพและวิดีโอ',
+      totalQty: 1,
+      availableQty: 1,
+      unit: 'ชุด',
+      status: 'active',
+      isHidden: true,
+    },
+    {
+      id: 'p4',
+      code: 'โสต.001',
+      name: 'ไมโครโฟนไร้สาย',
+      category: 'ระบบเสียง',
+      totalQty: 4,
+      availableQty: 4,
+      unit: 'ชุด',
+      status: 'active',
+    },
+  ];
+
+  // Media group with availableOnly: true hides p2 (0 qty), p3 (hidden), p4 (av_head)
+  const mediaAvailOnly = filterEquipmentForPicker({
+    inventory: pickerInventory,
+    equipmentGroup: 'media_head',
+    configuredCategories: categories,
+    availableOnly: true,
+    selectedCategory: 'all',
+    searchQuery: '',
+  });
+  assert.equal(mediaAvailOnly.filteredItems.length, 1);
+  assert.equal(mediaAvailOnly.filteredItems[0].id, 'p1');
+  assert.deepEqual(mediaAvailOnly.categories, [
+    { name: 'กล้องถ่ายภาพและวิดีโอ', count: 1 },
+    { name: 'อุปกรณ์บันทึกและสำรองข้อมูล', count: 0 },
+  ]);
+
+  // Turning off availableOnly reveals p2 (0 qty) inside media_head
+  const mediaAll = filterEquipmentForPicker({
+    inventory: pickerInventory,
+    equipmentGroup: 'media_head',
+    configuredCategories: categories,
+    availableOnly: false,
+    selectedCategory: 'all',
+    searchQuery: 'Memory',
+  });
+  assert.equal(mediaAll.filteredItems.length, 1);
+  assert.equal(mediaAll.filteredItems[0].id, 'p2');
+
+  // Search by equipment code works case-insensitively
+  const searchByCode = filterEquipmentForPicker({
+    inventory: pickerInventory,
+    equipmentGroup: 'media_head',
+    configuredCategories: categories,
+    availableOnly: true,
+    selectedCategory: 'all',
+    searchQuery: 'ศส.001',
+  });
+  assert.equal(searchByCode.filteredItems.length, 1);
+  assert.equal(searchByCode.filteredItems[0].id, 'p1');
+
+  // AV group scopes strictly to av_head items
+  const avResult = filterEquipmentForPicker({
+    inventory: pickerInventory,
+    equipmentGroup: 'av_head',
+    configuredCategories: categories,
+    availableOnly: true,
+    selectedCategory: 'ระบบเสียง',
+    searchQuery: '',
+  });
+  assert.equal(avResult.filteredItems.length, 1);
+  assert.equal(avResult.filteredItems[0].id, 'p4');
+});
+

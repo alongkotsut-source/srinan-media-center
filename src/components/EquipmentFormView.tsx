@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, AlertTriangle, Loader2, Plus, Send, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeftRight,
+  Boxes,
+  Loader2,
+  Plus,
+  Send,
+  Trash2,
+} from 'lucide-react';
 import type {
   EquipmentItem,
   EquipmentRequest,
@@ -25,6 +34,7 @@ import {
   toDateKey,
   validateEquipmentSelection,
 } from '../utils/workflow';
+import { EquipmentPickerModal } from './EquipmentPickerModal';
 import { ThaiDateTimeInput } from './ThaiDateTimeInput';
 
 interface EquipmentFormViewProps {
@@ -117,13 +127,6 @@ export function EquipmentFormView({
     [inventory]
   );
 
-  const groupInventory = useMemo(() => {
-    const matched = activeInventory.filter(
-      (eq) => getCategoryHeadUnit(eq.category, configuredCategories) === equipmentGroup
-    );
-    return matched.length > 0 ? matched : activeInventory;
-  }, [activeInventory, configuredCategories, equipmentGroup]);
-
   const hasExactGroupItems = useMemo(
     () =>
       activeInventory.some(
@@ -132,14 +135,12 @@ export function EquipmentFormView({
     [activeInventory, configuredCategories, equipmentGroup]
   );
 
-  const [lines, setLines] = useState<DraftLine[]>([
-    {
-      key: 'line-1',
-      equipmentId: activeInventory[0]?.id ?? '',
-      quantity: 1,
-      note: '',
-    },
-  ]);
+  const [lines, setLines] = useState<DraftLine[]>([]);
+  const [pickerState, setPickerState] = useState<{
+    mode: 'add' | 'replace';
+    lineKey?: string;
+    currentItemId?: string;
+  } | null>(null);
 
   const handleSelectEquipmentGroup = (nextGroup: HeadUnit) => {
     setEquipmentGroup(nextGroup);
@@ -148,15 +149,7 @@ export function EquipmentFormView({
     );
     if (nextGroupItems.length > 0) {
       setLines((prev) =>
-        prev.map((line, index) => {
-          const stillInGroup = nextGroupItems.some((eq) => eq.id === line.equipmentId);
-          if (stillInGroup) return line;
-          const firstAvailable = nextGroupItems.find((eq) => eq.availableQty > 0) || nextGroupItems[0];
-          return {
-            ...line,
-            equipmentId: index === 0 ? firstAvailable?.id ?? '' : '',
-          };
-        })
+        prev.filter((line) => nextGroupItems.some((eq) => eq.id === line.equipmentId))
       );
     }
   };
@@ -184,20 +177,38 @@ export function EquipmentFormView({
   const resolvedDepartment =
     departmentSelect === OTHER_DEPARTMENT_VALUE ? customDepartment.trim() : departmentSelect;
 
-  const handleAddLine = () => {
-    setLines((prev) => [
-      ...prev,
-      {
-        key: `line-${Date.now()}-${prev.length + 1}`,
-        equipmentId: '',
-        quantity: 1,
-        note: '',
-      },
-    ]);
+  const handleConfirmAddFromPicker = (selectedItems: EquipmentItem[]) => {
+    setLines((prev) => {
+      const existingIds = new Set(prev.map((l) => l.equipmentId).filter(Boolean));
+      const additions: DraftLine[] = selectedItems
+        .filter((item) => !existingIds.has(item.id))
+        .map((item, idx) => ({
+          key: `line-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          equipmentId: item.id,
+          quantity: 1,
+          note: '',
+        }));
+      return [...prev.filter((l) => Boolean(l.equipmentId)), ...additions];
+    });
+  };
+
+  const handleReplaceFromPicker = (item: EquipmentItem) => {
+    if (!pickerState?.lineKey) return;
+    setLines((prev) =>
+      prev.map((l) =>
+        l.key === pickerState.lineKey
+          ? {
+              ...l,
+              equipmentId: item.id,
+              quantity: Math.min(Math.max(1, l.quantity), Math.max(1, item.availableQty)),
+            }
+          : l
+      )
+    );
   };
 
   const handleRemoveLine = (key: string) => {
-    setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
+    setLines((prev) => prev.filter((l) => l.key !== key));
   };
 
   const handleUpdateLine = (key: string, patch: Partial<DraftLine>) => {
@@ -669,11 +680,12 @@ export function EquipmentFormView({
             </div>
             <button
               type="button"
-              onClick={handleAddLine}
-              className="px-3.5 py-2 text-xs font-medium bg-white hover:bg-sky-50 text-[#0F294A] border border-sky-200 rounded-lg hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap self-start cursor-pointer"
+              data-testid="open-equipment-picker-button"
+              onClick={() => setPickerState({ mode: 'add' })}
+              className="px-4 py-2 text-xs sm:text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap self-start cursor-pointer shadow-xs"
             >
-              <Plus className="w-4 h-4 text-[#1D63B8]" />
-              <span>เพิ่มรายการอุปกรณ์</span>
+              <Plus className="w-4 h-4 text-[#36B5FF]" />
+              <span>เลือกอุปกรณ์จากคลัง</span>
             </button>
           </div>
           <div className="p-6 space-y-5">
@@ -728,97 +740,147 @@ export function EquipmentFormView({
               )}
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-slate-600 text-xs border-y border-slate-200">
-                  <tr>
-                    <th className="py-2.5 px-3 text-left font-semibold w-10">#</th>
-                    <th className="py-2.5 px-3 text-left font-semibold">อุปกรณ์ (รหัส · คงเหลือ)</th>
-                    <th className="py-2.5 px-3 text-left font-semibold w-28">จำนวน</th>
-                    <th className="py-2.5 px-3 text-left font-semibold w-48">หมายเหตุ</th>
-                    <th className="py-2.5 px-3 text-right font-semibold w-14">ลบ</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {lines.map((line, index) => {
-                    const selectedItem = inventory.find((eq) => eq.id === line.equipmentId);
-                    return (
-                      <tr key={line.key}>
-                        <td className="py-3 px-3 text-slate-500 tabular-nums align-top pt-4">
-                          {index + 1}
-                        </td>
-                        <td className="py-3 px-3 align-top">
-                          <select
-                            aria-label={`เลือกอุปกรณ์แถวที่ ${index + 1}`}
-                            value={line.equipmentId}
-                            onChange={(e) =>
-                              handleUpdateLine(line.key, { equipmentId: e.target.value })
-                            }
-                            className="w-full min-w-[240px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
-                          >
-                            <option value="">-- เลือกอุปกรณ์จากคลัง --</option>
-                            {groupInventory.map((item) => (
-                              <option
-                                key={item.id}
-                                value={item.id}
-                                disabled={item.availableQty <= 0}
+            {lines.length === 0 ? (
+              <div className="p-8 rounded-2xl border-2 border-dashed border-slate-200 bg-[#F8FAFC] text-center space-y-3">
+                <div className="w-11 h-11 rounded-2xl bg-sky-50 text-[#009EF7] flex items-center justify-center mx-auto border border-sky-100">
+                  <Boxes className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-[#131540]">
+                    ยังไม่ได้เลือกรายการอุปกรณ์สำหรับคำร้องนี้
+                  </div>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                    กดปุ่ม &ldquo;+ เลือกอุปกรณ์จากคลัง&rdquo; เพื่อค้นหาชื่อรุ่น รหัสครุภัณฑ์ กรองหมวดหมู่ และติ๊กเลือกหลายรายการได้ในครั้งเดียว
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPickerState({ mode: 'add' })}
+                  className="px-4 py-2 text-xs sm:text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-[#36B5FF]" />
+                  <span>เลือกอุปกรณ์จากคลัง</span>
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50 text-slate-600 text-xs border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3 text-left font-semibold w-10">#</th>
+                      <th className="py-2.5 px-3 text-left font-semibold">อุปกรณ์ (รหัส · คงเหลือ)</th>
+                      <th className="py-2.5 px-3 text-left font-semibold w-32">จำนวน</th>
+                      <th className="py-2.5 px-3 text-left font-semibold w-52">หมายเหตุ</th>
+                      <th className="py-2.5 px-3 text-right font-semibold w-14">ลบ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {lines.map((line, index) => {
+                      const selectedItem = inventory.find((eq) => eq.id === line.equipmentId);
+                      return (
+                        <tr key={line.key} data-testid={`selected-equipment-row-${index}`}>
+                          <td className="py-3 px-3 text-slate-500 tabular-nums align-top pt-3.5">
+                            {index + 1}
+                          </td>
+                          <td className="py-3 px-3 align-top">
+                            {selectedItem ? (
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-[230px]">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-[#131540]/8 text-[#131540] border border-[#131540]/15 tabular-nums">
+                                      {selectedItem.code}
+                                    </span>
+                                    <span className="font-semibold text-slate-900">
+                                      {selectedItem.name}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-slate-500 tabular-nums">
+                                    หมวด {selectedItem.category} · คงเหลือ{' '}
+                                    <span className="font-semibold text-[#0F294A]">
+                                      {selectedItem.availableQty}/{selectedItem.totalQty} {selectedItem.unit}
+                                    </span>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPickerState({
+                                      mode: 'replace',
+                                      lineKey: line.key,
+                                      currentItemId: line.equipmentId,
+                                    })
+                                  }
+                                  aria-label={`เปลี่ยนอุปกรณ์แถวที่ ${index + 1}`}
+                                  className="px-2.5 py-1.5 text-xs font-medium text-[#1D63B8] bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg inline-flex items-center gap-1 shrink-0 self-start cursor-pointer"
+                                >
+                                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                                  <span>เปลี่ยน</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPickerState({
+                                    mode: 'replace',
+                                    lineKey: line.key,
+                                  })
+                                }
+                                className="px-3 py-1.5 text-xs font-medium text-[#1D63B8] bg-sky-50 border border-sky-200 rounded-lg cursor-pointer"
                               >
-                                [{item.code}] {item.name} · {item.category} (คงเหลือ {item.availableQty}/{item.totalQty}{' '}
-                                {item.unit})
-                              </option>
-                            ))}
-                          </select>
-                          {selectedItem && (
-                            <div className="text-xs text-slate-500 mt-1 tabular-nums">
-                              รหัสครุภัณฑ์ {selectedItem.code} · หมวด {selectedItem.category} · คงเหลือ{' '}
-                              <span className="font-semibold text-[#0F294A]">
-                                {selectedItem.availableQty} {selectedItem.unit}
-                              </span>
+                                เลือกอุปกรณ์จากคลัง
+                              </button>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 align-top">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={1}
+                                max={selectedItem ? Math.max(1, selectedItem.availableQty) : 99}
+                                aria-label={`จำนวนอุปกรณ์แถวที่ ${index + 1}`}
+                                value={line.quantity}
+                                onChange={(e) =>
+                                  handleUpdateLine(line.key, {
+                                    quantity: Math.max(1, Number.parseInt(e.target.value || '1', 10)),
+                                  })
+                                }
+                                className="w-20 px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                              />
+                              {selectedItem && (
+                                <span className="text-xs text-slate-500 whitespace-nowrap">
+                                  {selectedItem.unit}
+                                </span>
+                              )}
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 align-top">
-                          <input
-                            type="number"
-                            min={1}
-                            max={selectedItem ? Math.max(1, selectedItem.availableQty) : 99}
-                            aria-label={`จำนวนอุปกรณ์แถวที่ ${index + 1}`}
-                            value={line.quantity}
-                            onChange={(e) =>
-                              handleUpdateLine(line.key, {
-                                quantity: Math.max(1, Number.parseInt(e.target.value || '1', 10)),
-                              })
-                            }
-                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
-                          />
-                        </td>
-                        <td className="py-3 px-3 align-top">
-                          <input
-                            type="text"
-                            aria-label={`หมายเหตุแถวที่ ${index + 1}`}
-                            value={line.note}
-                            onChange={(e) => handleUpdateLine(line.key, { note: e.target.value })}
-                            placeholder="เช่น ขอสายชาร์จ / SD Card"
-                            className="w-full min-w-[150px] px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
-                          />
-                        </td>
-                        <td className="py-3 px-3 text-right align-top pt-3.5">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveLine(line.key)}
-                            disabled={lines.length === 1}
-                            aria-label={`ลบรายการอุปกรณ์แถวที่ ${index + 1}`}
-                            className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          </td>
+                          <td className="py-3 px-3 align-top">
+                            <input
+                              type="text"
+                              aria-label={`หมายเหตุแถวที่ ${index + 1}`}
+                              value={line.note}
+                              onChange={(e) => handleUpdateLine(line.key, { note: e.target.value })}
+                              placeholder="เช่น ขอสายชาร์จ / SD Card"
+                              className="w-full min-w-[150px] px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D63B8]"
+                            />
+                          </td>
+                          <td className="py-3 px-3 text-right align-top pt-3.5">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveLine(line.key)}
+                              aria-label={`ลบรายการอุปกรณ์แถวที่ ${index + 1}`}
+                              className="p-1.5 text-slate-400 hover:text-red-600 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </section>
 
@@ -859,6 +921,19 @@ export function EquipmentFormView({
           </button>
         </div>
       </form>
+
+      <EquipmentPickerModal
+        isOpen={Boolean(pickerState)}
+        inventory={inventory}
+        equipmentGroup={equipmentGroup}
+        configuredCategories={configuredCategories}
+        alreadySelectedIds={lines.map((l) => l.equipmentId).filter(Boolean)}
+        mode={pickerState?.mode ?? 'add'}
+        replacingItemId={pickerState?.currentItemId}
+        onConfirmAdd={handleConfirmAddFromPicker}
+        onReplaceItem={handleReplaceFromPicker}
+        onClose={() => setPickerState(null)}
+      />
     </div>
   );
 }
