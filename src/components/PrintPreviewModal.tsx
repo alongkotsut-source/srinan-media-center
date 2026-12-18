@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { Printer, X } from 'lucide-react';
 import type { ServiceRequest, SignatureSize, SystemSettings } from '../types';
 import {
+  formatThaiDate,
   formatThaiDateFull,
   formatTimeRange,
   formatThaiDateTime,
@@ -448,7 +449,7 @@ export function PrintPreviewModal({
                   <SignatureSlot state={requesterSigState} />
                   <div>({request.requester.fullName})</div>
                   <div className="text-[11px] text-slate-600 tabular-nums">
-                    วันที่ {formatThaiDateTime(request.createdAt)}
+                    วันที่ {formatThaiDate(request.createdAt)}
                   </div>
                 </div>
               </div>
@@ -477,8 +478,8 @@ export function PrintPreviewModal({
                   <div className="text-[11px] text-slate-600">{staffDisplayTitle}</div>
                   <div className="text-[11px] text-slate-600 tabular-nums">
                     {request.staffReview?.reviewedAt
-                      ? `วันที่ ${formatThaiDateTime(request.staffReview.reviewedAt)}`
-                      : 'วันที่ ......./......./....... เวลา ....... น.'}
+                      ? `วันที่ ${formatThaiDate(request.staffReview.reviewedAt)}`
+                      : 'วันที่ ......./......./.......'}
                   </div>
                 </div>
               </div>
@@ -507,8 +508,8 @@ export function PrintPreviewModal({
                   <div className="text-[11px] text-slate-600">{headTitle}</div>
                   <div className="text-[11px] text-slate-600 tabular-nums">
                     {request.headApproval?.approvedAt
-                      ? `วันที่ ${formatThaiDateTime(request.headApproval.approvedAt)}`
-                      : 'วันที่ ......./......./....... เวลา ....... น.'}
+                      ? `วันที่ ${formatThaiDate(request.headApproval.approvedAt)}`
+                      : 'วันที่ ......./......./.......'}
                   </div>
                 </div>
               </div>
@@ -559,8 +560,8 @@ export function PrintPreviewModal({
                     </div>
                     <div className="text-[11.5px] text-slate-600 tabular-nums">
                       {request.returnInfo?.staffCheckedAt
-                        ? `วันที่ ${formatThaiDateTime(request.returnInfo.staffCheckedAt)}`
-                        : 'วันที่ ......./......./....... เวลา ....... น.'}
+                        ? `วันที่ ${formatThaiDate(request.returnInfo.staffCheckedAt)}`
+                        : 'วันที่ ......./......./.......'}
                     </div>
                   </div>
 
@@ -583,8 +584,8 @@ export function PrintPreviewModal({
                     </div>
                     <div className="text-[11.5px] text-slate-600 tabular-nums">
                       {request.returnInfo?.headAcknowledgedAt
-                        ? `วันที่ ${formatThaiDateTime(request.returnInfo.headAcknowledgedAt)}`
-                        : 'วันที่ ......./......./....... เวลา ....... น.'}
+                        ? `วันที่ ${formatThaiDate(request.returnInfo.headAcknowledgedAt)}`
+                        : 'วันที่ ......./......./.......'}
                     </div>
                   </div>
                 </div>
