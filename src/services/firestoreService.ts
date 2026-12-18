@@ -19,6 +19,7 @@ import type {
   EquipmentRequest,
   HeadUnit,
   PublicBrandingSettings,
+  QuickPreset,
   RequesterInfo,
   ServiceRequest,
   SignatureSize,
@@ -35,7 +36,9 @@ import {
   normalizeHeadDepartment,
   normalizeSignatureSize,
   resolveEquipmentCategories,
+  resolveQuickPresets,
   resolveUserAccessFromDoc,
+  sanitizeQuickPresets,
   stripUndefined,
   UNAUTHORIZED_EMAIL_MESSAGE,
 } from '../utils/workflow';
@@ -102,6 +105,17 @@ export const STUDIOS_RULE_SNIPPET = `match /studios/{studioId} {
     && request.resource.data.capacity is number
     && request.resource.data.capacity >= 1;
   allow delete: if isStaffOrHigher();
+}`;
+
+export const QUICK_PRESETS_HEAD_RULE_SNIPPET = `match /settings/system {
+  allow read: if isAuthorizedSchoolUser();
+  allow write: if isAdmin()
+    || (
+      isSchoolEmail()
+      && userRole() == 'head'
+      && resource != null
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quickPresets'])
+    );
 }`;
 
 export function loadCachedPublicBranding(): Partial<PublicBrandingSettings> | null {
@@ -692,6 +706,7 @@ export async function saveSystemSettingsToFirestore(
     activeAcademicYear: settings.activeAcademicYear,
     academicYears: settings.academicYears,
     equipmentCategories: resolveEquipmentCategories(settings),
+    quickPresets: resolveQuickPresets(settings),
     workingHoursStart: settings.workingHoursStart,
     workingHoursEnd: settings.workingHoursEnd,
     afterHoursWarningText: settings.afterHoursWarningText,
@@ -717,6 +732,25 @@ export async function saveSystemSettingsToFirestore(
     publicSynced: syncRes.ok,
     publicSyncError: syncRes.error,
   };
+}
+
+/**
+ * Updates only `quickPresets` inside the existing `settings/system` document
+ * so both `admin` and `head` roles can manage Quick Presets without creating a new collection.
+ */
+export async function saveQuickPresetsToFirestore(quickPresets: QuickPreset[]): Promise<void> {
+  const sanitized = sanitizeQuickPresets(quickPresets);
+  const ref = doc(db, 'settings', 'system');
+  try {
+    await updateDoc(ref, { quickPresets: stripUndefined(sanitized) });
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? '';
+    if (code === 'not-found') {
+      await setDoc(ref, { quickPresets: stripUndefined(sanitized) }, { merge: true });
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function createRequestInFirestore(request: ServiceRequest): Promise<void> {

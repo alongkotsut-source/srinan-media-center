@@ -53,10 +53,16 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // System Settings (readable by signed-in @srinan.ac.th users; writable only by Admin)
+    // System Settings (readable by signed-in @srinan.ac.th users; writable by Admin, or Head for quickPresets only)
     match /settings/system {
       allow read: if isAuthorizedSchoolUser();
-      allow write: if isAdmin();
+      allow write: if isAdmin()
+        || (
+          isSchoolEmail()
+          && userRole() == 'head'
+          && resource != null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quickPresets'])
+        );
     }
 
     // User Profiles & Roles (Document ID = lowercase email, e.g. users/name@srinan.ac.th)

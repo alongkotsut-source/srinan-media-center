@@ -22,7 +22,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { EquipmentCategoryConfig, HeadUnit, SystemSettings, UserRole } from '../types';
+import type {
+  EquipmentCategoryConfig,
+  EquipmentItem,
+  HeadUnit,
+  QuickPreset,
+  SystemSettings,
+  UserRole,
+} from '../types';
 import {
   PUBLIC_SETTINGS_RULE_SNIPPET,
   type FirestoreUserProfile,
@@ -35,22 +42,29 @@ import {
   isSafeImageUrl,
   normalizeEmailKey,
   resolveEquipmentCategories,
+  resolveQuickPresets,
   syncSignatoriesFromUsers,
   validateAcademicYear,
   validateSchoolEmail,
 } from '../utils/workflow';
+import { QuickPresetsManager } from './QuickPresetsManager';
 import { SchoolCrest } from './SchoolCrest';
 import defaultHeroStudioImage from '../assets/images/hero_media_studio_1797521108304.jpg';
 
 interface SettingsViewProps {
   settings: SystemSettings;
+  role?: UserRole;
+  headUnit?: HeadUnit;
+  inventory?: EquipmentItem[];
   currentUserEmail: string;
   usersList: FirestoreUserProfile[];
   usersLoadError?: string;
   publicSyncWarning?: string;
+  quickPresetsRuleWarning?: boolean;
   checkingPublicAccess?: boolean;
   onRecheckPublicAccess?: () => void;
   onSaveSettings: (next: SystemSettings) => boolean | void | Promise<boolean | void>;
+  onSaveQuickPresets?: (nextPresets: QuickPreset[]) => Promise<boolean>;
   onRenameEquipmentCategory?: (oldName: string, newName: string) => void | Promise<void>;
   onUpsertUserRole: (params: {
     email: string;
@@ -180,13 +194,18 @@ function compressLogoFileToDataUrl(file: File): Promise<string> {
 
 export function SettingsView({
   settings,
+  role = 'admin',
+  headUnit = 'media_head',
+  inventory = [],
   currentUserEmail,
   usersList,
   usersLoadError = '',
   publicSyncWarning = '',
+  quickPresetsRuleWarning = false,
   checkingPublicAccess = false,
   onRecheckPublicAccess,
   onSaveSettings,
+  onSaveQuickPresets,
   onRenameEquipmentCategory,
   onUpsertUserRole,
   onDeleteUserRole,
@@ -717,6 +736,65 @@ export function SettingsView({
     }
   };
 
+  const resolvedPresets = resolveQuickPresets(draft);
+
+  const handleSavePresetsInternal = async (nextPresets: QuickPreset[]): Promise<boolean> => {
+    if (onSaveQuickPresets) {
+      const ok = await onSaveQuickPresets(nextPresets);
+      if (ok) {
+        setDraft((prev) => ({ ...prev, quickPresets: nextPresets }));
+        flashSaved();
+      }
+      return ok;
+    }
+    const nextSettings: SystemSettings = { ...draft, quickPresets: nextPresets };
+    const ok = await Promise.resolve(onSaveSettings(nextSettings));
+    if (ok !== false) {
+      setDraft(nextSettings);
+      flashSaved();
+      return true;
+    }
+    return false;
+  };
+
+  // Focused view for Head role: manage Quick Presets without accessing admin-only system settings
+  if (role === 'head') {
+    return (
+      <div className="max-w-4xl mx-auto space-y-6">
+        <div>
+          <div className="text-xs font-semibold text-[#1D63B8]">
+            {getHeadUnitLabel(headUnit)} · ตั้งค่าชุดอุปกรณ์สำหรับแบบฟอร์มยืม (ศน.ศส.01)
+          </div>
+          <h1 className="font-display text-2xl font-bold text-[#0F294A] mt-0.5">
+            จัดการชุดอุปกรณ์ยอดนิยม (Quick Presets)
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            เพิ่ม แก้ไข ลบ หรือเปิด-ปิดชุดอุปกรณ์ยอดนิยม เพื่อให้ครูและนักเรียนกดคลิกเดียวเลือกอุปกรณ์ที่ว่างอัตโนมัติได้รวดเร็ว
+          </p>
+        </div>
+
+        {savedNotice && (
+          <div
+            role="status"
+            className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>บันทึกชุดอุปกรณ์ยอดนิยมเรียบร้อยแล้ว</span>
+          </div>
+        )}
+
+        <QuickPresetsManager
+          presets={resolvedPresets}
+          inventory={inventory}
+          configuredCategories={categories}
+          defaultGroupFilter={headUnit}
+          ruleWarning={quickPresetsRuleWarning}
+          onSavePresets={handleSavePresetsInternal}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       <div>
@@ -727,7 +805,7 @@ export function SettingsView({
           ตั้งค่าระบบ ปีการศึกษา โลโก้ และสิทธิ์การเข้าใช้งาน
         </h1>
         <p className="text-sm text-slate-600 mt-0.5">
-          กำหนดปีการศึกษา อัปโหลดโลโก้เว็บไซต์ จัดการอีเมลสิทธิ์เจ้าหน้าที่/ผู้ใช้งาน เวลาทำการ และข้อความบนเอกสารราชการ
+          กำหนดปีการศึกษา อัปโหลดโลโก้เว็บไซต์ จัดการอีเมลสิทธิ์เจ้าหน้าที่/ผู้ใช้งาน หมวดหมู่และชุดอุปกรณ์ยอดนิยม เวลาทำการ และข้อความบนเอกสารราชการ
         </p>
       </div>
 
@@ -1608,6 +1686,16 @@ export function SettingsView({
           </div>
         </div>
       </section>
+
+      {/* Section 4.1: Quick Presets Equipment Kits Management */}
+      <QuickPresetsManager
+        sectionNumber="4.1"
+        presets={resolvedPresets}
+        inventory={inventory}
+        configuredCategories={categories}
+        ruleWarning={quickPresetsRuleWarning}
+        onSavePresets={handleSavePresetsInternal}
+      />
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Section 5: Working Hours & After-Hours Alert */}

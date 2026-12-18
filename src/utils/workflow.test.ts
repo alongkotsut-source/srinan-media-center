@@ -8,7 +8,9 @@ import {
   canDeleteRequest,
   canEditRequest,
   computeDashboardMetrics,
+  computeTopUsersAnalytics,
   deduplicateAuthorizedAccounts,
+  FALLBACK_QUICK_PRESETS,
   filterEquipmentForPicker,
   findMultiSlotStudioConflicts,
   findStudioConflict,
@@ -48,6 +50,8 @@ import {
   resolveEffectiveRole,
   resolveEquipmentCategories,
   resolveEquipmentRequestHeadUnit,
+  resolveQuickPresetAutoPick,
+  resolveQuickPresets,
   resolveRoleSignatory,
   resolveSavedRequesterInfo,
   resolveSignatureRenderState,
@@ -62,6 +66,7 @@ import type {
   AuthorizedAccount,
   EquipmentItem,
   EquipmentRequest,
+  QuickPreset,
   ServiceRequest,
   StudioRequest,
   StudioRoom,
@@ -1258,4 +1263,254 @@ test('filterEquipmentForPicker scopes by approval group, availability toggle, ca
   assert.equal(avResult.filteredItems.length, 1);
   assert.equal(avResult.filteredItems[0].id, 'p4');
 });
+
+test('resolveQuickPresets provides default presets when unsaved and honors explicit empty config', () => {
+  const defaults = resolveQuickPresets(undefined);
+  assert.equal(defaults.length, FALLBACK_QUICK_PRESETS.length);
+  assert.ok(defaults.some((p) => p.equipmentGroup === 'media_head'));
+  assert.ok(defaults.some((p) => p.equipmentGroup === 'av_head'));
+
+  const explicitlyCleared = resolveQuickPresets({ quickPresets: [] });
+  assert.equal(explicitlyCleared.length, 0);
+
+  assert.equal(getAllowedTabsForRole('head').includes('settings'), true);
+});
+
+test('resolveQuickPresetAutoPick picks available stock, skips unavailable/hidden, clamps qty, and reports missing slots', () => {
+  const categories = [
+    { id: 'c1', name: 'กล้องถ่ายภาพและวิดีโอ', headUnit: 'media_head' as const },
+    { id: 'c2', name: 'อุปกรณ์เสริมถ่ายทำ', headUnit: 'media_head' as const },
+    { id: 'c3', name: 'อุปกรณ์บันทึกเสียง', headUnit: 'av_head' as const },
+  ];
+  const inv: EquipmentItem[] = [
+    {
+      id: 'cam-1',
+      code: 'ศส.001',
+      name: 'กล้องถ่ายภาพ Sony A6400',
+      category: 'กล้องถ่ายภาพและวิดีโอ',
+      totalQty: 2,
+      availableQty: 0, // Out of stock
+      unit: 'ชุด',
+      status: 'active',
+    },
+    {
+      id: 'cam-2',
+      code: 'ศส.002',
+      name: 'กล้องถ่ายภาพ Canon EOS R50',
+      category: 'กล้องถ่ายภาพและวิดีโอ',
+      totalQty: 2,
+      availableQty: 2, // Available!
+      unit: 'ชุด',
+      status: 'active',
+    },
+    {
+      id: 'sd-64',
+      code: 'ศส.010',
+      name: 'Memory Card SD 64GB SanDisk',
+      category: 'อุปกรณ์เสริมถ่ายทำ',
+      totalQty: 5,
+      availableQty: 3,
+      unit: 'แผ่น',
+      status: 'active',
+    },
+    {
+      id: 'tripod-hidden',
+      code: 'ศส.020',
+      name: 'ขาตั้งกล้อง Manfrotto',
+      category: 'อุปกรณ์เสริมถ่ายทำ',
+      totalQty: 2,
+      availableQty: 2,
+      unit: 'อัน',
+      status: 'active',
+      isHidden: true,
+    },
+    {
+      id: 'av-mic',
+      code: 'โสต.005',
+      name: 'ไมค์ลอยไร้สาย Shure',
+      category: 'อุปกรณ์บันทึกเสียง',
+      totalQty: 4,
+      availableQty: 1,
+      unit: 'ตัว',
+      status: 'active',
+    },
+  ];
+
+  const videoPreset: QuickPreset = {
+    id: 'p-video',
+    name: 'ชุดถ่ายวิดีโอ',
+    equipmentGroup: 'media_head',
+    enabled: true,
+    slots: [
+      { id: 's1', label: 'กล้องถ่ายภาพ', category: 'กล้องถ่ายภาพและวิดีโอ', keyword: 'กล้อง/Camera', quantity: 1 },
+      { id: 's2', label: 'Memory 64GB', category: 'อุปกรณ์เสริมถ่ายทำ', keyword: 'Memory 64GB/Memory', quantity: 1 },
+      { id: 's3', label: 'ขาตั้งกล้อง', category: 'อุปกรณ์เสริมถ่ายทำ', keyword: 'ขาตั้ง/Tripod', quantity: 1 },
+    ],
+  };
+
+  // Skips out-of-stock cam-1, picks cam-2 and sd-64, reports tripod as missing because it is hidden
+  const res = resolveQuickPresetAutoPick({
+    preset: videoPreset,
+    inventory: inv,
+    configuredCategories: categories,
+  });
+  assert.equal(res.matchedLines.length, 2);
+  assert.equal(res.matchedLines[0].item.id, 'cam-2');
+  assert.equal(res.matchedLines[1].item.id, 'sd-64');
+  assert.deepEqual(res.missingLabels, ['ขาตั้งกล้อง']);
+
+  // Calling again when cam-2 and sd-64 are already selected does not duplicate them
+  const resAgain = resolveQuickPresetAutoPick({
+    preset: videoPreset,
+    inventory: inv,
+    configuredCategories: categories,
+    alreadySelectedIds: ['cam-2', 'sd-64'],
+  });
+  assert.equal(resAgain.matchedLines.length, 0);
+  assert.deepEqual(resAgain.skippedAlreadySelected, ['กล้องถ่ายภาพ', 'Memory 64GB']);
+  assert.deepEqual(resAgain.missingLabels, ['ขาตั้งกล้อง']);
+
+  // Pinned equipmentId clamps quantity to availableQty (requested 2, available 1)
+  const avPinnedPreset: QuickPreset = {
+    id: 'p-av-pinned',
+    name: 'ชุดไมค์เจาะจง',
+    equipmentGroup: 'av_head',
+    enabled: true,
+    slots: [{ id: 's-mic', label: 'ไมค์ลอย', equipmentId: 'av-mic', quantity: 2 }],
+  };
+  const avRes = resolveQuickPresetAutoPick({
+    preset: avPinnedPreset,
+    inventory: inv,
+    configuredCategories: categories,
+  });
+  assert.equal(avRes.matchedLines.length, 1);
+  assert.equal(avRes.matchedLines[0].item.id, 'av-mic');
+  assert.equal(avRes.matchedLines[0].quantity, 1);
+});
+
+test('computeTopUsersAnalytics ranks teachers and students separately with accurate totals and rates', () => {
+  const sampleRequests: ServiceRequest[] = [
+    {
+      id: 't1-1',
+      docNumber: 'ศน.ศส.01-69/001',
+      academicYear: '2569',
+      type: 'equipment',
+      status: 'returned',
+      createdAt: '2026-06-01T08:00',
+      createdByEmail: 'teacher1@srinan.ac.th',
+      requester: {
+        type: 'teacher',
+        fullName: 'ครูสมศรี ใจดี',
+        phone: '081',
+        position: 'ครูชำนาญการ',
+        department: 'วิทยาศาสตร์และเทคโนโลยี',
+      },
+      purpose: 'ถ่ายทำสื่อการสอน',
+      location: 'ห้องวิทย์ 1',
+      borrowDateTime: '2026-06-02T08:30',
+      returnDateTime: '2026-06-04T16:00',
+      durationDays: 3,
+      items: [
+        { equipmentId: 'eq1', equipmentCode: 'ศส.01', equipmentName: 'กล้อง', unit: 'ชุด', quantity: 2, note: '' },
+      ],
+      acceptedTerms: true,
+      returnInfo: { staffCheckedAt: '2026-06-04T15:00' }, // On time
+    },
+    {
+      id: 't1-2',
+      docNumber: 'ศน.ศส.02-69/001',
+      academicYear: '2569',
+      type: 'studio',
+      status: 'approved',
+      createdAt: '2026-06-05T08:00',
+      createdByEmail: 'teacher1@srinan.ac.th',
+      requester: {
+        type: 'teacher',
+        fullName: 'ครูสมศรี ใจดี',
+        phone: '081',
+        position: 'ครูชำนาญการ',
+        department: 'วิทยาศาสตร์และเทคโนโลยี',
+      },
+      activityName: 'อัดคลิปติว O-NET',
+      attendeeCount: 15,
+      startDateTime: '2026-06-06T09:00',
+      endDateTime: '2026-06-06T11:00',
+      coordinatorName: 'ครูสมศรี ใจดี',
+      coordinatorPhone: '081',
+    },
+    {
+      id: 't2-1',
+      docNumber: 'ศน.ศส.01-69/002',
+      academicYear: '2569',
+      type: 'equipment',
+      status: 'rejected',
+      createdAt: '2026-06-07T08:00',
+      createdByEmail: 'teacher2@srinan.ac.th',
+      requester: {
+        type: 'teacher',
+        fullName: 'ครูวิชัย เก่งกล้า',
+        phone: '082',
+        position: 'ครู',
+        department: 'ภาษาไทย',
+      },
+      purpose: 'ประชุม',
+      location: 'หอประชุม',
+      borrowDateTime: '2026-06-08T08:30',
+      returnDateTime: '2026-06-08T16:00',
+      durationDays: 1,
+      items: [
+        { equipmentId: 'eq2', equipmentCode: 'โสต.01', equipmentName: 'ไมค์', unit: 'ตัว', quantity: 3, note: '' },
+      ],
+      acceptedTerms: true,
+    },
+    {
+      id: 's1-1',
+      docNumber: 'ศน.ศส.01-69/003',
+      academicYear: '2569',
+      type: 'equipment',
+      status: 'returned',
+      createdAt: '2026-06-10T08:00',
+      createdByEmail: 'stu1@srinan.ac.th',
+      requester: {
+        type: 'student',
+        fullName: 'น.ส.กานดา มานะ',
+        phone: '083',
+        grade: 'ม.5/1',
+        studentNumber: '12',
+        studentId: '54321',
+        subject: 'คอมพิวเตอร์',
+      },
+      purpose: 'ถ่ายหนังสั้น',
+      location: 'สนามโรงเรียน',
+      borrowDateTime: '2026-06-11T08:30',
+      returnDateTime: '2026-06-12T16:00',
+      durationDays: 2,
+      items: [
+        { equipmentId: 'eq1', equipmentCode: 'ศส.01', equipmentName: 'กล้อง', unit: 'ชุด', quantity: 1, note: '' },
+      ],
+      acceptedTerms: true,
+      returnInfo: { staffCheckedAt: '2026-06-13T10:00' }, // Late return
+    },
+  ];
+
+  const summary = computeTopUsersAnalytics(sampleRequests);
+  assert.equal(summary.uniqueTeacherCount, 2);
+  assert.equal(summary.uniqueStudentCount, 1);
+  assert.equal(summary.topTeachers[0].fullName, 'ครูสมศรี ใจดี');
+  assert.equal(summary.topTeachers[0].totalRequests, 2);
+  assert.equal(summary.topTeachers[0].equipmentRequests, 1);
+  assert.equal(summary.topTeachers[0].studioRequests, 1);
+  assert.equal(summary.topTeachers[0].totalBorrowedUnits, 2);
+
+  assert.equal(summary.topStudents[0].fullName, 'น.ส.กานดา มานะ');
+  assert.equal(summary.topStudents[0].departmentOrGrade, 'ม.5/1');
+  assert.equal(summary.topStudents[0].totalRequests, 1);
+
+  assert.equal(summary.approvalRatePct, 75); // 3 approved/returned out of 4 decided
+  assert.equal(summary.onTimeReturnRatePct, 50); // 1 on-time out of 2 returned
+  assert.equal(summary.totalStudioAttendees, 15);
+  assert.equal(summary.totalBorrowedUnits, 3); // 2 + 1 (rejected 3 excluded)
+  assert.equal(summary.avgBorrowDays, 2.5); // (3 + 2) / 2
+});
+
 

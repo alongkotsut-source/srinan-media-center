@@ -57,6 +57,24 @@ export interface EquipmentCategoryConfig {
   headUnit: HeadUnit;
 }
 
+export interface QuickPresetSlot {
+  id: string;
+  label: string;
+  category?: string;
+  keyword?: string;
+  equipmentId?: string;
+  quantity: number;
+}
+
+export interface QuickPreset {
+  id: string;
+  name: string;
+  description?: string;
+  equipmentGroup: HeadUnit;
+  enabled: boolean;
+  slots: QuickPresetSlot[];
+}
+
 export interface EquipmentItem {
   id: string;
   code: string;
@@ -213,6 +231,7 @@ export interface SystemSettings {
   activeAcademicYear: string;
   academicYears: string[];
   equipmentCategories?: EquipmentCategoryConfig[];
+  quickPresets?: QuickPreset[];
   workingHoursStart: string; // HH:mm e.g. '08:00'
   workingHoursEnd: string; // HH:mm e.g. '16:30'
   afterHoursWarningText: string;

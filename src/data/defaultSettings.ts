@@ -1,4 +1,5 @@
-import type { EquipmentCategoryConfig, SystemSettings } from '../types';
+import type { EquipmentCategoryConfig, QuickPreset, SystemSettings } from '../types';
+import { FALLBACK_QUICK_PRESETS } from '../utils/workflow';
 
 export const DEFAULT_EQUIPMENT_CATEGORIES: EquipmentCategoryConfig[] = [
   { id: 'cat-camera', name: 'กล้องถ่ายภาพและวิดีโอ', headUnit: 'media_head' },
@@ -8,6 +9,8 @@ export const DEFAULT_EQUIPMENT_CATEGORIES: EquipmentCategoryConfig[] = [
   { id: 'cat-lighting', name: 'อุปกรณ์จัดแสง', headUnit: 'av_head' },
   { id: 'cat-projector', name: 'เครื่องฉายและจอภาพ', headUnit: 'av_head' },
 ];
+
+export const DEFAULT_QUICK_PRESETS: QuickPreset[] = FALLBACK_QUICK_PRESETS;
 
 /**
  * Clean production default settings for โรงเรียนสตรีศรีน่าน.
@@ -21,6 +24,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   activeAcademicYear: '2569',
   academicYears: ['2569'],
   equipmentCategories: DEFAULT_EQUIPMENT_CATEGORIES,
+  quickPresets: DEFAULT_QUICK_PRESETS,
   workingHoursStart: '08:00',
   workingHoursEnd: '16:30',
   afterHoursWarningText:

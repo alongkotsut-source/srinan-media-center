@@ -49,6 +49,7 @@ import {
   replaceRequestWithStockSync,
   resolveUserAccessFromDoc,
   saveCachedPublicBranding,
+  saveQuickPresetsToFirestore,
   saveSystemSettingsToFirestore,
   saveUserRequesterInfoInFirestore,
   subscribeAllUsers,
@@ -75,6 +76,7 @@ import type {
   HeadUnit,
   NavTab,
   PublicBrandingSettings,
+  QuickPreset,
   ReturnCondition,
   ServiceRequest,
   SignatureSize,
@@ -92,6 +94,7 @@ import {
   isStaffOrHigher,
   resolveEquipmentCategories,
   resolveEquipmentRequestHeadUnit,
+  resolveQuickPresets,
   resolveRoleSignatory,
   resolveSavedRequesterInfo,
   syncSignatoriesFromUsers,
@@ -162,6 +165,9 @@ const NAV_ITEMS: Array<{
   {
     tab: 'settings',
     label: 'ตั้งค่าระบบ',
+    shortRoleLabel: {
+      head: 'ชุดอุปกรณ์ยอดนิยม',
+    },
     icon: Settings,
   },
 ];
@@ -176,6 +182,7 @@ function mergeSystemSettings(partial: Partial<SystemSettings> | null): SystemSet
         ? partial.academicYears
         : DEFAULT_SYSTEM_SETTINGS.academicYears,
     equipmentCategories: resolveEquipmentCategories(partial),
+    quickPresets: resolveQuickPresets(partial),
     activeAcademicYear: partial.activeAcademicYear || DEFAULT_SYSTEM_SETTINGS.activeAcademicYear,
     workingHoursStart: partial.workingHoursStart || DEFAULT_SYSTEM_SETTINGS.workingHoursStart,
     workingHoursEnd: partial.workingHoursEnd || DEFAULT_SYSTEM_SETTINGS.workingHoursEnd,
@@ -249,6 +256,7 @@ export default function App() {
   const [inventory, setInventory] = useState<EquipmentItem[]>([]);
   const [studios, setStudios] = useState<StudioRoom[]>([]);
   const [studiosRuleWarning, setStudiosRuleWarning] = useState(false);
+  const [quickPresetsRuleWarning, setQuickPresetsRuleWarning] = useState(false);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [settingsLoadedFromServer, setSettingsLoadedFromServer] = useState(false);
   const [publicSyncWarning, setPublicSyncWarning] = useState('');
@@ -1293,6 +1301,28 @@ export default function App() {
     }
   };
 
+  const handleSaveQuickPresets = async (nextPresets: QuickPreset[]): Promise<boolean> => {
+    try {
+      if (actualRole === 'admin') {
+        const nextSettings: SystemSettings = { ...settings, quickPresets: nextPresets };
+        await saveSystemSettingsToFirestore(nextSettings);
+        setSettings(nextSettings);
+      } else {
+        await saveQuickPresetsToFirestore(nextPresets);
+        setSettings((prev) => ({ ...prev, quickPresets: nextPresets }));
+      }
+      setQuickPresetsRuleWarning(false);
+      showToast('บันทึกชุดอุปกรณ์ยอดนิยม (Quick Presets) เรียบร้อยแล้ว');
+      return true;
+    } catch (error) {
+      if (isPermissionError(error)) {
+        setQuickPresetsRuleWarning(true);
+      }
+      handleFirestoreActionError('ไม่สามารถบันทึกชุดอุปกรณ์ยอดนิยมได้', error);
+      return false;
+    }
+  };
+
   const syncUsersIntoSettings = async (nextUsers: FirestoreUserProfile[]) => {
     const synced = syncSignatoriesFromUsers(nextUsers, settings);
     const hasChanged =
@@ -2117,6 +2147,7 @@ export default function App() {
                   inventory={inventory}
                   settings={settings}
                   savedRequesterInfo={savedRequesterInfo}
+                  onNotify={showToast}
                   onSubmit={handleSubmitEquipmentRequest}
                 />
               )}
@@ -2189,10 +2220,14 @@ export default function App() {
               {activeTab === 'settings' && (
                 <SettingsView
                   settings={settings}
+                  role={role}
+                  headUnit={effectiveHeadUnit}
+                  inventory={inventory}
                   currentUserEmail={currentUser.email}
                   usersList={managedUsers}
                   usersLoadError={usersLoadError}
                   publicSyncWarning={publicSyncWarning}
+                  quickPresetsRuleWarning={quickPresetsRuleWarning}
                   checkingPublicAccess={checkingPublicAccess}
                   onRecheckPublicAccess={() => {
                     void verifyPublicLandingAccess(settings).then((ok) => {
@@ -2202,6 +2237,7 @@ export default function App() {
                     });
                   }}
                   onSaveSettings={handleSaveSettings}
+                  onSaveQuickPresets={handleSaveQuickPresets}
                   onRenameEquipmentCategory={handleRenameEquipmentCategory}
                   onUpsertUserRole={handleUpsertUserRole}
                   onDeleteUserRole={handleDeleteUserRole}

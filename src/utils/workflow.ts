@@ -5,6 +5,8 @@ import type {
   EquipmentRequest,
   HeadUnit,
   NavTab,
+  QuickPreset,
+  QuickPresetSlot,
   RequestedEquipmentLine,
   RequesterInfo,
   RequestStatus,
@@ -710,7 +712,7 @@ export function getAllowedTabsForRole(role: UserRole): NavTab[] {
     case 'staff':
       return ['dashboard', 'form-01', 'form-02', 'requests', 'inventory', 'analytics'];
     case 'head':
-      return ['dashboard', 'form-01', 'form-02', 'requests', 'inventory', 'analytics'];
+      return ['dashboard', 'form-01', 'form-02', 'requests', 'inventory', 'analytics', 'settings'];
     case 'admin':
       return ['dashboard', 'form-01', 'form-02', 'requests', 'inventory', 'analytics', 'settings'];
   }
@@ -1838,6 +1840,731 @@ export function resolveRoleSignatory(params: {
       (unit === 'av_head' ? 'หัวหน้างานโสตทัศนศึกษา' : 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ'),
   };
 }
+
+export const FALLBACK_QUICK_PRESETS: QuickPreset[] = [
+  {
+    id: 'preset-media-photo',
+    name: 'ชุดถ่ายภาพนิ่งกิจกรรม',
+    description: 'กล้องถ่ายภาพพร้อมการ์ดความจำสำหรับเก็บภาพกิจกรรมโรงเรียน',
+    equipmentGroup: 'media_head',
+    enabled: true,
+    slots: [
+      {
+        id: 'slot-photo-cam',
+        label: 'กล้องถ่ายภาพ',
+        category: 'กล้องถ่ายภาพและวิดีโอ',
+        keyword: 'กล้อง/Camera/Sony/Canon/Nikon/Fuji',
+        quantity: 1,
+      },
+      {
+        id: 'slot-photo-mem',
+        label: 'การ์ดความจำ (Memory)',
+        category: 'อุปกรณ์เสริมถ่ายทำ',
+        keyword: 'Memory/SD/การ์ด/เมม',
+        quantity: 1,
+      },
+    ],
+  },
+  {
+    id: 'preset-media-video',
+    name: 'ชุดถ่ายวิดีโอ / ทำคลิป',
+    description: 'กล้องวิดีโอ การ์ดความจำความจุสูง และขาตั้งกล้องหรือไมค์เสริม',
+    equipmentGroup: 'media_head',
+    enabled: true,
+    slots: [
+      {
+        id: 'slot-video-cam',
+        label: 'กล้องถ่ายภาพ/วิดีโอ',
+        category: 'กล้องถ่ายภาพและวิดีโอ',
+        keyword: 'วิดีโอ/Video/กล้อง/Camera/Sony/Canon',
+        quantity: 1,
+      },
+      {
+        id: 'slot-video-mem',
+        label: 'Memory 64GB ขึ้นไป',
+        category: 'อุปกรณ์เสริมถ่ายทำ',
+        keyword: 'Memory 64GB/SD 64GB/64GB/128GB/Memory/SD/การ์ด',
+        quantity: 1,
+      },
+      {
+        id: 'slot-video-rig',
+        label: 'ขาตั้งกล้อง / ไมค์',
+        category: 'อุปกรณ์เสริมถ่ายทำ',
+        keyword: 'ขาตั้ง/Tripod/Gimbal/ไมค์/Mic',
+        quantity: 1,
+      },
+    ],
+  },
+  {
+    id: 'preset-media-studio',
+    name: 'ชุดสตูดิโอ / สัมภาษณ์',
+    description: 'ชุดกล้อง การ์ดความจำ และอุปกรณ์เสริมแสงหรือเสียงสำหรับงานสัมภาษณ์',
+    equipmentGroup: 'media_head',
+    enabled: true,
+    slots: [
+      {
+        id: 'slot-studio-cam',
+        label: 'กล้องถ่ายภาพ/วิดีโอ',
+        category: 'กล้องถ่ายภาพและวิดีโอ',
+        keyword: 'กล้อง/Camera/Sony/Canon',
+        quantity: 1,
+      },
+      {
+        id: 'slot-studio-mem',
+        label: 'การ์ดความจำ (Memory)',
+        category: 'อุปกรณ์เสริมถ่ายทำ',
+        keyword: 'Memory/SD/การ์ด/เมม',
+        quantity: 1,
+      },
+      {
+        id: 'slot-studio-acc',
+        label: 'ไฟ / ขาตั้ง / ไมค์',
+        category: 'อุปกรณ์เสริมถ่ายทำ',
+        keyword: 'ไฟ/LED/ขาตั้ง/Tripod/ไมค์/Mic',
+        quantity: 1,
+      },
+    ],
+  },
+  {
+    id: 'preset-av-meeting',
+    name: 'ชุดประชุม / บรรยาย',
+    description: 'โปรเจกเตอร์หรือสายสัญญาณ พอยเตอร์ และชุดเครื่องเสียงสำหรับห้องประชุม',
+    equipmentGroup: 'av_head',
+    enabled: true,
+    slots: [
+      {
+        id: 'slot-meet-proj',
+        label: 'โปรเจกเตอร์ / สายสัญญาณ',
+        category: 'เครื่องฉายและจอภาพ',
+        keyword: 'โปรเจกเตอร์/Projector/HDMI/สายสัญญาณ',
+        quantity: 1,
+      },
+      {
+        id: 'slot-meet-ptr',
+        label: 'พอยเตอร์ (Presenter)',
+        category: 'เครื่องฉายและจอภาพ',
+        keyword: 'พอยเตอร์/Pointer/Presenter/รีโมท',
+        quantity: 1,
+      },
+      {
+        id: 'slot-meet-audio',
+        label: 'ลำโพง / ไมค์',
+        category: 'อุปกรณ์บันทึกเสียง',
+        keyword: 'ลำโพง/Speaker/ไมค์/Mic',
+        quantity: 1,
+      },
+    ],
+  },
+  {
+    id: 'preset-av-outdoor',
+    name: 'ชุดกิจกรรมกลางแจ้ง',
+    description: 'ลำโพงล้อลากหรือพกพา ไมค์ลอย 2 ตัว และปลั๊กพ่วงสำหรับงานกลางแจ้ง',
+    equipmentGroup: 'av_head',
+    enabled: true,
+    slots: [
+      {
+        id: 'slot-out-spk',
+        label: 'ลำโพงล้อลาก / พกพา',
+        category: 'อุปกรณ์บันทึกเสียง',
+        keyword: 'ลำโพงล้อลาก/ลำโพงพกพา/ลำโพง/Speaker/PA',
+        quantity: 1,
+      },
+      {
+        id: 'slot-out-mic',
+        label: 'ไมค์ลอย',
+        category: 'อุปกรณ์บันทึกเสียง',
+        keyword: 'ไมค์ลอย/ไมค์ไร้สาย/Wireless/ไมค์/Mic',
+        quantity: 2,
+      },
+      {
+        id: 'slot-out-plug',
+        label: 'ปลั๊กพ่วง',
+        category: 'อุปกรณ์จัดแสง',
+        keyword: 'ปลั๊กพ่วง/ปลั๊ก/สายไฟ/Extension',
+        quantity: 1,
+      },
+    ],
+  },
+  {
+    id: 'preset-av-slide',
+    name: 'ชุดนำเสนอสไลด์พกพา',
+    description: 'พอยเตอร์ควบคุมสไลด์พร้อมสาย HDMI หรือตัวแปลงสัญญาณภาพ',
+    equipmentGroup: 'av_head',
+    enabled: true,
+    slots: [
+      {
+        id: 'slot-slide-ptr',
+        label: 'พอยเตอร์ (Presenter)',
+        category: 'เครื่องฉายและจอภาพ',
+        keyword: 'พอยเตอร์/Pointer/Presenter/รีโมท',
+        quantity: 1,
+      },
+      {
+        id: 'slot-slide-hdmi',
+        label: 'สาย HDMI / ตัวแปลง',
+        category: 'เครื่องฉายและจอภาพ',
+        keyword: 'HDMI/ตัวแปลง/Adapter/Dongle/Type-C/VGA',
+        quantity: 1,
+      },
+    ],
+  },
+];
+
+export function sanitizeQuickPresets(
+  rawPresets?: Array<Partial<QuickPreset>> | null
+): QuickPreset[] {
+  if (!Array.isArray(rawPresets)) return [];
+  const seenIds = new Set<string>();
+  const result: QuickPreset[] = [];
+  rawPresets.forEach((preset, pIdx) => {
+    const cleanName = typeof preset?.name === 'string' ? preset.name.trim() : '';
+    if (!cleanName) return;
+    const rawId =
+      typeof preset?.id === 'string' && preset.id.trim()
+        ? preset.id.trim()
+        : `preset-${pIdx + 1}`;
+    const uniqueId = seenIds.has(rawId) ? `${rawId}-${pIdx + 1}` : rawId;
+    seenIds.add(uniqueId);
+
+    const rawSlots = Array.isArray(preset?.slots) ? preset.slots : [];
+    const slots: QuickPresetSlot[] = [];
+    rawSlots.forEach((slot, sIdx) => {
+      const cleanLabel = typeof slot?.label === 'string' ? slot.label.trim() : '';
+      const cleanEquipmentId =
+        typeof slot?.equipmentId === 'string' && slot.equipmentId.trim()
+          ? slot.equipmentId.trim()
+          : undefined;
+      const cleanCategory =
+        typeof slot?.category === 'string' && slot.category.trim()
+          ? slot.category.trim()
+          : undefined;
+      const cleanKeyword =
+        typeof slot?.keyword === 'string' && slot.keyword.trim()
+          ? slot.keyword.trim()
+          : undefined;
+      if (!cleanLabel && !cleanEquipmentId && !cleanCategory && !cleanKeyword) return;
+      const qtyRaw = typeof slot?.quantity === 'number' ? slot.quantity : Number(slot?.quantity);
+      const quantity = Number.isFinite(qtyRaw) && qtyRaw >= 1 ? Math.floor(qtyRaw) : 1;
+      slots.push({
+        id:
+          typeof slot?.id === 'string' && slot.id.trim()
+            ? slot.id.trim()
+            : `${uniqueId}-slot-${sIdx + 1}`,
+        label: cleanLabel || cleanCategory || cleanKeyword || `รายการที่ ${sIdx + 1}`,
+        category: cleanCategory,
+        keyword: cleanKeyword,
+        equipmentId: cleanEquipmentId,
+        quantity,
+      });
+    });
+
+    if (slots.length === 0) return;
+
+    result.push({
+      id: uniqueId,
+      name: cleanName,
+      description:
+        typeof preset?.description === 'string' && preset.description.trim()
+          ? preset.description.trim()
+          : undefined,
+      equipmentGroup: preset?.equipmentGroup === 'av_head' ? 'av_head' : 'media_head',
+      enabled: preset?.enabled !== false,
+      slots,
+    });
+  });
+  return result;
+}
+
+/**
+ * Resolves quick presets from SystemSettings.
+ * If `quickPresets` has never been saved (`undefined`), falls back to `FALLBACK_QUICK_PRESETS`.
+ * If explicitly saved as an array (even empty), honors the saved configuration.
+ */
+export function resolveQuickPresets(
+  settings?: Pick<SystemSettings, 'quickPresets'> | null
+): QuickPreset[] {
+  if (!settings || settings.quickPresets === undefined) {
+    return FALLBACK_QUICK_PRESETS;
+  }
+  return sanitizeQuickPresets(settings.quickPresets);
+}
+
+export interface QuickPresetMatchedLine {
+  item: EquipmentItem;
+  quantity: number;
+  slotLabel: string;
+}
+
+export interface QuickPresetAutoPickResult {
+  matchedLines: QuickPresetMatchedLine[];
+  missingLabels: string[];
+  skippedAlreadySelected: string[];
+}
+
+function parseKeywordAlternatives(keyword?: string): string[][] {
+  if (!keyword) return [];
+  return keyword
+    .split(/[/,|、]+/)
+    .map((branch) =>
+      branch
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean)
+    )
+    .filter((terms) => terms.length > 0);
+}
+
+function getKeywordMatchPriority(item: EquipmentItem, alternatives: string[][]): number {
+  if (alternatives.length === 0) return -1;
+  const haystack = `${item.code} ${item.name} ${item.category}`.toLowerCase();
+  for (let i = 0; i < alternatives.length; i += 1) {
+    const terms = alternatives[i];
+    if (terms.every((t) => haystack.includes(t))) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Smart Auto-Pick engine for Quick Presets.
+ * Resolves each preset slot to an available real inventory item in the preset's group,
+ * avoiding duplicates with already-selected items or earlier slots, and collecting any
+ * out-of-stock / unmatched slot labels for clear user notification.
+ */
+export function resolveQuickPresetAutoPick(params: {
+  preset: QuickPreset;
+  inventory: EquipmentItem[];
+  configuredCategories: EquipmentCategoryConfig[];
+  alreadySelectedIds?: string[];
+}): QuickPresetAutoPickResult {
+  const { preset, inventory, configuredCategories, alreadySelectedIds = [] } = params;
+  const visibleActive = inventory.filter((eq) => eq.status === 'active' && !eq.isHidden);
+  const exactGroup = visibleActive.filter(
+    (eq) => getCategoryHeadUnit(eq.category, configuredCategories) === preset.equipmentGroup
+  );
+  const groupScope = exactGroup.length > 0 ? exactGroup : visibleActive;
+
+  const alreadySet = new Set(alreadySelectedIds.filter(Boolean));
+  const pickedIds = new Set<string>(alreadySet);
+  const matchedLines: QuickPresetMatchedLine[] = [];
+  const missingLabels: string[] = [];
+  const skippedAlreadySelected: string[] = [];
+
+  const rankCandidates = (
+    candidates: Array<{ item: EquipmentItem; priority: number }>,
+    desiredQty: number
+  ): EquipmentItem | null => {
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      const aEnough = a.item.availableQty >= desiredQty ? 0 : 1;
+      const bEnough = b.item.availableQty >= desiredQty ? 0 : 1;
+      if (aEnough !== bEnough) return aEnough - bEnough;
+      if (b.item.availableQty !== a.item.availableQty) {
+        return b.item.availableQty - a.item.availableQty;
+      }
+      return a.item.code.localeCompare(b.item.code, 'th');
+    });
+    return candidates[0].item;
+  };
+
+  for (const slot of preset.slots) {
+    const desiredQty = Math.max(1, Math.floor(slot.quantity || 1));
+
+    // 1. Pinned equipmentId match
+    if (slot.equipmentId) {
+      const pinned = visibleActive.find((eq) => eq.id === slot.equipmentId);
+      if (pinned && alreadySet.has(pinned.id)) {
+        skippedAlreadySelected.push(slot.label || pinned.name);
+        continue;
+      }
+      if (pinned && !pickedIds.has(pinned.id) && pinned.availableQty > 0) {
+        pickedIds.add(pinned.id);
+        matchedLines.push({
+          item: pinned,
+          quantity: Math.min(desiredQty, pinned.availableQty),
+          slotLabel: slot.label || pinned.name,
+        });
+        continue;
+      }
+      missingLabels.push(slot.label || pinned?.name || 'อุปกรณ์ที่ระบุ');
+      continue;
+    }
+
+    // 2. Category + Keyword rule-based match
+    const cleanCat = slot.category?.trim().toLowerCase() ?? '';
+    const alternatives = parseKeywordAlternatives(slot.keyword);
+    const hasKeywords = alternatives.length > 0;
+
+    const findMatchingPool = (pool: EquipmentItem[]) => {
+      const tier1: Array<{ item: EquipmentItem; priority: number }> = [];
+      const tier2: Array<{ item: EquipmentItem; priority: number }> = [];
+
+      for (const eq of pool) {
+        const catMatches = cleanCat ? eq.category.trim().toLowerCase() === cleanCat : false;
+        if (hasKeywords) {
+          const kwPriority = getKeywordMatchPriority(eq, alternatives);
+          if (kwPriority >= 0) {
+            if (catMatches || !cleanCat) {
+              tier1.push({ item: eq, priority: kwPriority });
+            } else {
+              tier2.push({ item: eq, priority: kwPriority });
+            }
+          }
+        } else if (catMatches) {
+          tier1.push({ item: eq, priority: 0 });
+        }
+      }
+
+      return tier1.length > 0 ? tier1 : tier2;
+    };
+
+    const availableUnpickedScope = groupScope.filter(
+      (eq) => eq.availableQty > 0 && !pickedIds.has(eq.id)
+    );
+    const matchedPool = findMatchingPool(availableUnpickedScope);
+    const winner = rankCandidates(matchedPool, desiredQty);
+
+    if (winner) {
+      pickedIds.add(winner.id);
+      matchedLines.push({
+        item: winner,
+        quantity: Math.min(desiredQty, winner.availableQty),
+        slotLabel: slot.label,
+      });
+      continue;
+    }
+
+    // Check whether the slot is already satisfied by an item the user selected previously
+    const alreadySelectedPool = groupScope.filter((eq) => alreadySet.has(eq.id));
+    if (findMatchingPool(alreadySelectedPool).length > 0) {
+      skippedAlreadySelected.push(slot.label);
+    } else {
+      missingLabels.push(slot.label);
+    }
+  }
+
+  return {
+    matchedLines,
+    missingLabels,
+    skippedAlreadySelected,
+  };
+}
+
+export interface TopUserStat {
+  key: string;
+  fullName: string;
+  email: string;
+  requesterType: 'teacher' | 'student';
+  departmentOrGrade: string;
+  positionOrStudentId: string;
+  totalRequests: number;
+  equipmentRequests: number;
+  studioRequests: number;
+  totalBorrowedUnits: number;
+  approvedOrCompletedCount: number;
+  rejectedCount: number;
+  latestUsedAt: string;
+  topActivityOrPurpose: string;
+}
+
+export interface GroupBreakdownStat {
+  name: string;
+  totalRequests: number;
+  equipmentRequests: number;
+  studioRequests: number;
+  uniqueUsers: number;
+  totalBorrowedUnits: number;
+}
+
+export interface AnalyticsDetailedSummary {
+  topTeachers: TopUserStat[];
+  topStudents: TopUserStat[];
+  departmentBreakdown: GroupBreakdownStat[];
+  gradeBreakdown: GroupBreakdownStat[];
+  uniqueTeacherCount: number;
+  uniqueStudentCount: number;
+  approvalRatePct: number;
+  onTimeReturnRatePct: number;
+  returnedCount: number;
+  onTimeReturnedCount: number;
+  avgBorrowDays: number;
+  totalBorrowedUnits: number;
+  totalStudioAttendees: number;
+}
+
+/**
+ * Computes rich academic-year user frequency rankings (separated by Teacher/Staff vs Student),
+ * department & grade breakdowns, and operational quality metrics for AnalyticsView.
+ */
+export function computeTopUsersAnalytics(requests: ServiceRequest[]): AnalyticsDetailedSummary {
+  interface MutableUserAgg {
+    key: string;
+    fullName: string;
+    email: string;
+    requesterType: 'teacher' | 'student';
+    departmentOrGrade: string;
+    positionOrStudentId: string;
+    totalRequests: number;
+    equipmentRequests: number;
+    studioRequests: number;
+    totalBorrowedUnits: number;
+    approvedOrCompletedCount: number;
+    rejectedCount: number;
+    latestUsedAt: string;
+    purposeCounts: Map<string, number>;
+  }
+
+  interface MutableGroupAgg {
+    name: string;
+    totalRequests: number;
+    equipmentRequests: number;
+    studioRequests: number;
+    userKeys: Set<string>;
+    totalBorrowedUnits: number;
+  }
+
+  const teacherMap = new Map<string, MutableUserAgg>();
+  const studentMap = new Map<string, MutableUserAgg>();
+  const deptMap = new Map<string, MutableGroupAgg>();
+  const gradeMap = new Map<string, MutableGroupAgg>();
+
+  let decidedCount = 0;
+  let approvedDecidedCount = 0;
+  let returnedCount = 0;
+  let onTimeReturnedCount = 0;
+  let borrowDurationSum = 0;
+  let borrowDurationCount = 0;
+  let totalBorrowedUnits = 0;
+  let totalStudioAttendees = 0;
+
+  for (const req of requests) {
+    const rType = req.requester.type === 'student' ? 'student' : 'teacher';
+    const cleanName = req.requester.fullName?.trim() || 'ไม่ระบุชื่อ';
+    const cleanEmail = req.createdByEmail?.trim().toLowerCase() || '';
+    const studentIdClean = req.requester.studentId?.trim() || '';
+
+    // Stable grouping key per person within type (prefer studentId for students, email/name for teachers)
+    const userKey =
+      rType === 'student'
+        ? studentIdClean
+          ? `student:id:${studentIdClean}`
+          : cleanEmail
+          ? `student:email:${cleanEmail}:${cleanName.toLowerCase()}`
+          : `student:name:${cleanName.toLowerCase()}`
+        : cleanEmail
+        ? `teacher:email:${cleanEmail}:${cleanName.toLowerCase()}`
+        : `teacher:name:${cleanName.toLowerCase()}`;
+
+    const deptOrGrade =
+      rType === 'teacher'
+        ? req.requester.department?.trim() || 'ไม่ระบุกลุ่มสาระฯ/กลุ่มงาน'
+        : req.requester.grade?.trim() || 'ไม่ระบุระดับชั้น';
+
+    const posOrId =
+      rType === 'teacher'
+        ? req.requester.position?.trim() || 'ครู / บุคลากร'
+        : studentIdClean
+        ? `รหัส ${studentIdClean}`
+        : req.requester.studentNumber
+        ? `เลขที่ ${req.requester.studentNumber}`
+        : 'นักเรียน';
+
+    const units =
+      req.type === 'equipment'
+        ? req.items.reduce((sum, item) => sum + (item.quantity || 0), 0)
+        : 0;
+
+    const isApprovedOrDone =
+      req.status === 'approved' ||
+      req.status === 'borrowed' ||
+      req.status === 'return_pending_staff' ||
+      req.status === 'return_pending_head' ||
+      req.status === 'returned';
+    const isRejected = req.status === 'rejected';
+
+    if (isApprovedOrDone || isRejected) {
+      decidedCount += 1;
+      if (isApprovedOrDone) approvedDecidedCount += 1;
+    }
+
+    if (req.type === 'equipment') {
+      if (!isRejected) {
+        totalBorrowedUnits += units;
+        if (req.durationDays > 0) {
+          borrowDurationSum += req.durationDays;
+          borrowDurationCount += 1;
+        }
+      }
+      if (req.status === 'returned') {
+        returnedCount += 1;
+        const dueMs = new Date(req.returnDateTime).getTime();
+        const actualReturnStr =
+          req.returnInfo?.staffCheckedAt ||
+          req.returnInfo?.initiatedAt ||
+          req.returnInfo?.headAcknowledgedAt ||
+          '';
+        const actualMs = actualReturnStr ? new Date(actualReturnStr).getTime() : Number.NaN;
+        if (Number.isNaN(dueMs) || Number.isNaN(actualMs) || actualMs <= dueMs) {
+          onTimeReturnedCount += 1;
+        }
+      }
+    } else if (!isRejected) {
+      totalStudioAttendees += Math.max(0, req.attendeeCount || 0);
+    }
+
+    const usedDate =
+      req.type === 'equipment'
+        ? req.borrowDateTime || req.createdAt
+        : req.startDateTime || req.createdAt;
+    const purposeLabel =
+      req.type === 'equipment'
+        ? req.purpose?.trim() || 'ยืมอุปกรณ์'
+        : req.activityName?.trim() || 'ใช้ห้องสตูดิโอ';
+
+    const targetMap = rType === 'teacher' ? teacherMap : studentMap;
+    let agg = targetMap.get(userKey);
+    if (!agg) {
+      agg = {
+        key: userKey,
+        fullName: cleanName,
+        email: cleanEmail,
+        requesterType: rType,
+        departmentOrGrade: deptOrGrade,
+        positionOrStudentId: posOrId,
+        totalRequests: 0,
+        equipmentRequests: 0,
+        studioRequests: 0,
+        totalBorrowedUnits: 0,
+        approvedOrCompletedCount: 0,
+        rejectedCount: 0,
+        latestUsedAt: usedDate,
+        purposeCounts: new Map<string, number>(),
+      };
+      targetMap.set(userKey, agg);
+    }
+
+    agg.totalRequests += 1;
+    if (req.type === 'equipment') {
+      agg.equipmentRequests += 1;
+      if (!isRejected) agg.totalBorrowedUnits += units;
+    } else {
+      agg.studioRequests += 1;
+    }
+    if (isApprovedOrDone) agg.approvedOrCompletedCount += 1;
+    if (isRejected) agg.rejectedCount += 1;
+    if (usedDate && (!agg.latestUsedAt || usedDate > agg.latestUsedAt)) {
+      agg.latestUsedAt = usedDate;
+      if (deptOrGrade && !deptOrGrade.startsWith('ไม่ระบุ')) {
+        agg.departmentOrGrade = deptOrGrade;
+      }
+      if (posOrId) {
+        agg.positionOrStudentId = posOrId;
+      }
+    }
+    agg.purposeCounts.set(purposeLabel, (agg.purposeCounts.get(purposeLabel) ?? 0) + 1);
+
+    const gMap = rType === 'teacher' ? deptMap : gradeMap;
+    let gAgg = gMap.get(deptOrGrade);
+    if (!gAgg) {
+      gAgg = {
+        name: deptOrGrade,
+        totalRequests: 0,
+        equipmentRequests: 0,
+        studioRequests: 0,
+        userKeys: new Set<string>(),
+        totalBorrowedUnits: 0,
+      };
+      gMap.set(deptOrGrade, gAgg);
+    }
+    gAgg.totalRequests += 1;
+    if (req.type === 'equipment') {
+      gAgg.equipmentRequests += 1;
+      if (!isRejected) gAgg.totalBorrowedUnits += units;
+    } else {
+      gAgg.studioRequests += 1;
+    }
+    gAgg.userKeys.add(userKey);
+  }
+
+  const finalizeUsers = (map: Map<string, MutableUserAgg>): TopUserStat[] =>
+    Array.from(map.values())
+      .map((u) => {
+        let topPurpose = '';
+        let maxPurposeCount = 0;
+        for (const [label, count] of u.purposeCounts.entries()) {
+          if (count > maxPurposeCount) {
+            maxPurposeCount = count;
+            topPurpose = label;
+          }
+        }
+        return {
+          key: u.key,
+          fullName: u.fullName,
+          email: u.email,
+          requesterType: u.requesterType,
+          departmentOrGrade: u.departmentOrGrade,
+          positionOrStudentId: u.positionOrStudentId,
+          totalRequests: u.totalRequests,
+          equipmentRequests: u.equipmentRequests,
+          studioRequests: u.studioRequests,
+          totalBorrowedUnits: u.totalBorrowedUnits,
+          approvedOrCompletedCount: u.approvedOrCompletedCount,
+          rejectedCount: u.rejectedCount,
+          latestUsedAt: u.latestUsedAt,
+          topActivityOrPurpose: topPurpose,
+        };
+      })
+      .sort((a, b) => {
+        if (b.totalRequests !== a.totalRequests) return b.totalRequests - a.totalRequests;
+        if (b.totalBorrowedUnits !== a.totalBorrowedUnits) {
+          return b.totalBorrowedUnits - a.totalBorrowedUnits;
+        }
+        return b.latestUsedAt.localeCompare(a.latestUsedAt);
+      });
+
+  const finalizeGroups = (map: Map<string, MutableGroupAgg>): GroupBreakdownStat[] =>
+    Array.from(map.values())
+      .map((g) => ({
+        name: g.name,
+        totalRequests: g.totalRequests,
+        equipmentRequests: g.equipmentRequests,
+        studioRequests: g.studioRequests,
+        uniqueUsers: g.userKeys.size,
+        totalBorrowedUnits: g.totalBorrowedUnits,
+      }))
+      .sort((a, b) => {
+        if (b.totalRequests !== a.totalRequests) return b.totalRequests - a.totalRequests;
+        return b.uniqueUsers - a.uniqueUsers;
+      });
+
+  const topTeachers = finalizeUsers(teacherMap);
+  const topStudents = finalizeUsers(studentMap);
+
+  return {
+    topTeachers,
+    topStudents,
+    departmentBreakdown: finalizeGroups(deptMap),
+    gradeBreakdown: finalizeGroups(gradeMap),
+    uniqueTeacherCount: topTeachers.length,
+    uniqueStudentCount: topStudents.length,
+    approvalRatePct:
+      decidedCount > 0 ? Math.round((approvedDecidedCount / decidedCount) * 100) : 0,
+    onTimeReturnRatePct:
+      returnedCount > 0 ? Math.round((onTimeReturnedCount / returnedCount) * 100) : 0,
+    returnedCount,
+    onTimeReturnedCount,
+    avgBorrowDays:
+      borrowDurationCount > 0
+        ? Math.round((borrowDurationSum / borrowDurationCount) * 10) / 10
+        : 0,
+    totalBorrowedUnits,
+    totalStudioAttendees,
+  };
+}
+
 
 
 

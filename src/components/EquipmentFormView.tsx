@@ -5,15 +5,18 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Boxes,
+  CheckCircle2,
   Loader2,
   Plus,
   Send,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import type {
   EquipmentItem,
   EquipmentRequest,
   HeadUnit,
+  QuickPreset,
   RequestedEquipmentLine,
   RequesterInfo,
   RequesterType,
@@ -30,6 +33,8 @@ import {
   OTHER_DEPARTMENT_VALUE,
   resolveDepartmentSelection,
   resolveEquipmentCategories,
+  resolveQuickPresetAutoPick,
+  resolveQuickPresets,
   TEACHER_DEPARTMENTS,
   toDateKey,
   validateEquipmentSelection,
@@ -42,6 +47,7 @@ interface EquipmentFormViewProps {
   inventory: EquipmentItem[];
   settings: SystemSettings;
   savedRequesterInfo?: RequesterInfo | null;
+  onNotify?: (message: string, isError?: boolean) => void;
   onSubmit: (
     payload: Omit<
       EquipmentRequest,
@@ -61,6 +67,7 @@ export function EquipmentFormView({
   inventory,
   settings,
   savedRequesterInfo,
+  onNotify,
   onSubmit,
 }: EquipmentFormViewProps) {
   const defaultBorrowDate = useMemo(() => {
@@ -136,14 +143,74 @@ export function EquipmentFormView({
   );
 
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const [presetFeedback, setPresetFeedback] = useState<{
+    message: string;
+    tone: 'success' | 'warning' | 'error';
+  } | null>(null);
   const [pickerState, setPickerState] = useState<{
     mode: 'add' | 'replace';
     lineKey?: string;
     currentItemId?: string;
   } | null>(null);
 
+  const activeGroupPresets = useMemo(
+    () =>
+      resolveQuickPresets(settings).filter(
+        (preset) => preset.enabled && preset.equipmentGroup === equipmentGroup
+      ),
+    [settings, equipmentGroup]
+  );
+
+  const selectedEquipmentIds = useMemo(
+    () => lines.map((l) => l.equipmentId).filter(Boolean),
+    [lines]
+  );
+
+  const handleApplyQuickPreset = (preset: QuickPreset) => {
+    const result = resolveQuickPresetAutoPick({
+      preset,
+      inventory,
+      configuredCategories,
+      alreadySelectedIds: selectedEquipmentIds,
+    });
+
+    if (result.matchedLines.length > 0) {
+      setLines((prev) => {
+        const existingIds = new Set(prev.map((l) => l.equipmentId).filter(Boolean));
+        const additions: DraftLine[] = result.matchedLines
+          .filter((entry) => !existingIds.has(entry.item.id))
+          .map((entry, idx) => ({
+            key: `preset-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            equipmentId: entry.item.id,
+            quantity: entry.quantity,
+            note: '',
+          }));
+        return [...prev.filter((l) => Boolean(l.equipmentId)), ...additions];
+      });
+    }
+
+    if (result.matchedLines.length > 0 && result.missingLabels.length > 0) {
+      const msg = `เพิ่มอุปกรณ์ที่ว่างแล้ว ${result.matchedLines.length} รายการ (ขาด: ${result.missingLabels.join(', ')})`;
+      setPresetFeedback({ message: msg, tone: 'warning' });
+      onNotify?.(msg, false);
+    } else if (result.matchedLines.length > 0) {
+      const msg = `เพิ่มชุด "${preset.name}" จำนวน ${result.matchedLines.length} รายการลงตารางยืมแล้ว`;
+      setPresetFeedback({ message: msg, tone: 'success' });
+      onNotify?.(msg, false);
+    } else if (result.missingLabels.length > 0) {
+      const msg = `ไม่พบอุปกรณ์ที่ว่างสำหรับชุด "${preset.name}" (ขาด: ${result.missingLabels.join(', ')})`;
+      setPresetFeedback({ message: msg, tone: 'error' });
+      onNotify?.(msg, true);
+    } else if (result.skippedAlreadySelected.length > 0) {
+      const msg = `อุปกรณ์ในชุด "${preset.name}" ถูกเลือกไว้ในตารางครบแล้ว`;
+      setPresetFeedback({ message: msg, tone: 'success' });
+      onNotify?.(msg, false);
+    }
+  };
+
   const handleSelectEquipmentGroup = (nextGroup: HeadUnit) => {
     setEquipmentGroup(nextGroup);
+    setPresetFeedback(null);
     const nextGroupItems = activeInventory.filter(
       (eq) => getCategoryHeadUnit(eq.category, configuredCategories) === nextGroup
     );
@@ -739,6 +806,107 @@ export function EquipmentFormView({
                 </p>
               )}
             </div>
+
+            {/* Quick Preset Bar */}
+            {activeGroupPresets.length > 0 && (
+              <div
+                data-testid="quick-presets-bar"
+                className="rounded-2xl border border-sky-200/80 bg-[#F4FAFF] p-4 space-y-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-lg bg-[#131540] text-[#36B5FF] inline-flex items-center justify-center shrink-0">
+                      <Zap className="w-3.5 h-3.5" />
+                    </span>
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-[#131540]">
+                        ชุดอุปกรณ์ยอดนิยม (Quick Preset) · {getEquipmentGroupLabel(equipmentGroup)}
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        คลิกเดียวเพื่อเลือกชิ้นที่ว่างอัตโนมัติลงตารางยืม จากนั้นสามารถแก้ไขจำนวน เปลี่ยนรุ่น หรือลบแถวได้ตามต้องการ
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {activeGroupPresets.map((preset) => {
+                    const preview = resolveQuickPresetAutoPick({
+                      preset,
+                      inventory,
+                      configuredCategories,
+                      alreadySelectedIds: selectedEquipmentIds,
+                    });
+                    const readyCount = preview.matchedLines.length + preview.skippedAlreadySelected.length;
+                    const totalSlots = preset.slots.length;
+                    const allReady = preview.missingLabels.length === 0;
+                    const noneAvailable =
+                      preview.matchedLines.length === 0 &&
+                      preview.skippedAlreadySelected.length === 0;
+
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`quick-preset-btn-${preset.id}`}
+                        onClick={() => handleApplyQuickPreset(preset)}
+                        className="group text-left p-3 rounded-xl bg-white border border-slate-200 hover:border-[#009EF7] hover:shadow-sm active:scale-[0.98] transition-all duration-150 cursor-pointer flex flex-col justify-between gap-2"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-display text-xs sm:text-sm font-semibold text-[#131540] group-hover:text-[#009EF7] transition-colors leading-snug">
+                              {preset.name}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                                allReady
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : noneAvailable
+                                  ? 'bg-slate-100 text-slate-500 border border-slate-200'
+                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                              }`}
+                            >
+                              {allReady ? `พร้อม ${readyCount}/${totalSlots}` : `ว่าง ${readyCount}/${totalSlots}`}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 leading-relaxed line-clamp-2">
+                            {preset.slots
+                              .map((s) => `${s.label}${s.quantity > 1 ? ` ×${s.quantity}` : ''}`)
+                              .join(' · ')}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#1D63B8] pt-1 border-t border-slate-100">
+                          <span>+ เพิ่มชุดนี้ลงคำร้อง</span>
+                          <span className="text-slate-400 font-normal tabular-nums">
+                            {totalSlots} รายการ
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {presetFeedback && (
+                  <div
+                    role="status"
+                    className={`px-3 py-2 rounded-lg text-xs flex items-start gap-2 border ${
+                      presetFeedback.tone === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : presetFeedback.tone === 'warning'
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-red-50 border-red-200 text-red-800'
+                    }`}
+                  >
+                    {presetFeedback.tone === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    )}
+                    <span>{presetFeedback.message}</span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {lines.length === 0 ? (
               <div className="p-8 rounded-2xl border-2 border-dashed border-slate-200 bg-[#F8FAFC] text-center space-y-3">
