@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   FilePlus2,
   FileText,
   Loader2,
@@ -87,6 +88,7 @@ interface StepDef {
   done: boolean;
   active: boolean;
   rejected?: boolean;
+  timestamp?: string;
 }
 
 function buildSteps(req: ServiceRequest): StepDef[] {
@@ -107,18 +109,21 @@ function buildSteps(req: ServiceRequest): StepDef[] {
         label: '1. ส่งคำร้อง',
         done: true,
         active: false,
+        timestamp: req.createdAt,
       },
       {
         label: '2. เจ้าหน้าที่ตรวจสอบ',
         done: currentIdx > 0 && !rejectedAtStaff,
         active: req.status === 'pending_staff',
         rejected: rejectedAtStaff,
+        timestamp: req.staffReview?.reviewedAt,
       },
       {
         label: '3. หัวหน้างานฯ อนุมัติ',
         done: req.status === 'approved',
         active: req.status === 'pending_head',
         rejected: rejectedAtHead,
+        timestamp: req.headApproval?.approvedAt,
       },
     ];
   }
@@ -135,33 +140,43 @@ function buildSteps(req: ServiceRequest): StepDef[] {
   const stage = req.status === 'rejected' ? (rejectedAtStaff ? 1 : 2) : orderMap[req.status] ?? 1;
 
   return [
-    { label: '1. ส่งคำร้อง', done: true, active: false },
+    {
+      label: '1. ส่งคำร้อง',
+      done: true,
+      active: false,
+      timestamp: req.createdAt,
+    },
     {
       label: '2. จนท.ตรวจสอบ',
       done: stage > 1 && !rejectedAtStaff,
       active: req.status === 'pending_staff',
       rejected: rejectedAtStaff,
+      timestamp: req.staffReview?.reviewedAt,
     },
     {
       label: '3. หัวหน้าฯ อนุมัติ',
       done: stage > 2 && !rejectedAtHead,
       active: req.status === 'pending_head',
       rejected: rejectedAtHead,
+      timestamp: req.headApproval?.approvedAt,
     },
     {
       label: '4. ยืม / แจ้งคืน',
       done: stage > 3,
       active: req.status === 'borrowed',
+      timestamp: req.returnInfo?.initiatedAt,
     },
     {
       label: '5. จนท.ตรวจรับคืน',
       done: stage > 4,
       active: req.status === 'return_pending_staff',
+      timestamp: req.returnInfo?.staffCheckedAt,
     },
     {
       label: '6. ลงนามรับทราบ',
       done: req.status === 'returned',
       active: req.status === 'return_pending_head',
+      timestamp: req.returnInfo?.headAcknowledgedAt,
     },
   ];
 }
@@ -757,12 +772,12 @@ export function RequestsCenterView({
 
                 {/* Visual Workflow Stepper */}
                 <div aria-label="ลำดับขั้นตอนคำร้อง" className="overflow-x-auto pb-1">
-                  <ol className="flex items-center min-w-[540px] gap-2">
+                  <ol className="flex items-start min-w-[600px] gap-2">
                     {steps.map((step, idx) => (
-                      <li key={step.label} className="flex-1 flex items-center gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                      <li key={step.label} className="flex-1 flex items-start gap-2">
+                        <div className="flex items-start gap-2 min-w-0">
                           <span
-                            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ${
+                            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5 ${
                               step.rejected
                                 ? 'bg-red-600 text-white'
                                 : step.done
@@ -780,23 +795,30 @@ export function RequestsCenterView({
                               idx + 1
                             )}
                           </span>
-                          <span
-                            className={`text-xs truncate ${
-                              step.rejected
-                                ? 'font-semibold text-red-700'
-                                : step.active
-                                ? 'font-semibold text-[#0F294A]'
-                                : step.done
-                                ? 'text-slate-700'
-                                : 'text-slate-400'
-                            }`}
-                          >
-                            {step.label}
-                          </span>
+                          <div className="min-w-0">
+                            <div
+                              className={`text-xs truncate ${
+                                step.rejected
+                                  ? 'font-semibold text-red-700'
+                                  : step.active
+                                  ? 'font-semibold text-[#0F294A]'
+                                  : step.done
+                                  ? 'font-medium text-slate-700'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {step.label}
+                            </div>
+                            {step.timestamp && (
+                              <div className="text-[10.5px] text-slate-500 tabular-nums whitespace-nowrap mt-0.5">
+                                {formatThaiDateTime(step.timestamp)}
+                              </div>
+                            )}
+                          </div>
                         </div>
                         {idx < steps.length - 1 && (
                           <div
-                            className={`flex-1 h-0.5 ${
+                            className={`flex-1 h-0.5 mt-3.5 ${
                               step.done ? 'bg-emerald-500' : 'bg-slate-200'
                             }`}
                           />
@@ -888,6 +910,12 @@ export function RequestsCenterView({
                         <div className="font-semibold text-slate-800">
                           ผลการตรวจสอบเจ้าหน้าที่ ({req.staffReview.reviewedBy})
                         </div>
+                        {req.staffReview.reviewedAt && (
+                          <div className="text-[11px] text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>ทำรายการเมื่อ {formatThaiDateTime(req.staffReview.reviewedAt)}</span>
+                          </div>
+                        )}
                         <div>
                           {req.staffReview.decision === 'forwarded'
                             ? `ส่งต่อ: ${getHeadUnitLabel(req.staffReview.assignedHeadUnit || 'media_head')}`
@@ -904,6 +932,12 @@ export function RequestsCenterView({
                         <div className="font-semibold text-slate-800">
                           ผลพิจารณาหัวหน้างานฯ ({req.headApproval.approvedBy})
                         </div>
+                        {req.headApproval.approvedAt && (
+                          <div className="text-[11px] text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>ทำรายการเมื่อ {formatThaiDateTime(req.headApproval.approvedAt)}</span>
+                          </div>
+                        )}
                         <div
                           className={
                             req.headApproval.decision === 'approved'
@@ -919,27 +953,62 @@ export function RequestsCenterView({
                       </div>
                     )}
 
-                    {req.type === 'equipment' && req.returnInfo?.staffCheckedAt && (
-                      <div className="space-y-0.5">
-                        <div className="font-semibold text-slate-800">บันทึกตรวจรับคืนอุปกรณ์</div>
-                        <div>
-                          ผลตรวจ:{' '}
-                          <span className="font-medium text-slate-900">
-                            {req.returnInfo.condition === 'complete'
-                              ? 'ครบถ้วนสมบูรณ์'
-                              : 'ไม่ครบถ้วน / ชำรุด'}
-                          </span>
+                    {req.type === 'equipment' &&
+                      (req.returnInfo?.initiatedAt ||
+                        req.returnInfo?.staffCheckedAt ||
+                        req.returnInfo?.headAcknowledgedAt) && (
+                        <div className="space-y-1">
+                          <div className="font-semibold text-slate-800">บันทึกการคืนและตรวจรับอุปกรณ์</div>
+                          {req.returnInfo?.initiatedAt && (
+                            <div className="text-[11px] text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>แจ้งคืนเมื่อ {formatThaiDateTime(req.returnInfo.initiatedAt)}</span>
+                            </div>
+                          )}
+                          {req.returnInfo?.staffCheckedAt && (
+                            <div className="space-y-0.5">
+                              <div>
+                                ผลตรวจ:{' '}
+                                <span className="font-medium text-slate-900">
+                                  {req.returnInfo.condition === 'complete'
+                                    ? 'ครบถ้วนสมบูรณ์'
+                                    : 'ไม่ครบถ้วน / ชำรุด'}
+                                </span>
+                                {req.returnInfo.staffCheckedBy && (
+                                  <span className="text-slate-500">
+                                    {' '}
+                                    ({req.returnInfo.staffCheckedBy})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                                <Clock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  ตรวจรับเมื่อ {formatThaiDateTime(req.returnInfo.staffCheckedAt)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                          {req.returnInfo?.staffNote && (
+                            <div className="text-slate-500">หมายเหตุ: {req.returnInfo.staffNote}</div>
+                          )}
+                          {req.returnInfo?.headAcknowledgedBy && (
+                            <div className="space-y-0.5">
+                              <div className="text-emerald-700 font-medium">
+                                ลงนามรับทราบแล้วโดย {req.returnInfo.headAcknowledgedBy}
+                              </div>
+                              {req.returnInfo.headAcknowledgedAt && (
+                                <div className="text-[11px] text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    รับทราบเมื่อ {formatThaiDateTime(req.returnInfo.headAcknowledgedAt)}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        {req.returnInfo.staffNote && (
-                          <div className="text-slate-500">หมายเหตุ: {req.returnInfo.staffNote}</div>
-                        )}
-                        {req.returnInfo.headAcknowledgedBy && (
-                          <div className="text-emerald-700 font-medium">
-                            ลงนามรับทราบแล้วโดย {req.returnInfo.headAcknowledgedBy}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                      )}
                   </div>
                 )}
 

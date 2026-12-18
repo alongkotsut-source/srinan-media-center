@@ -58,6 +58,7 @@ import {
   resolveUserAccessFromDoc,
   stripUndefined,
   syncSignatoriesFromUsers,
+  toLocalDateTimeIso,
   validateAcademicYear,
   validateEquipmentSelection,
   validateSchoolEmail,
@@ -1511,6 +1512,13 @@ test('computeTopUsersAnalytics ranks teachers and students separately with accur
   assert.equal(summary.totalStudioAttendees, 15);
   assert.equal(summary.totalBorrowedUnits, 3); // 2 + 1 (rejected 3 excluded)
   assert.equal(summary.avgBorrowDays, 2.5); // (3 + 2) / 2
+});
+
+test('toLocalDateTimeIso formats local date and 24-hour time accurately without UTC drift', () => {
+  const localDate = new Date(2026, 11, 18, 9, 5, 0);
+  const iso = toLocalDateTimeIso(localDate);
+  assert.equal(iso, '2026-12-18T09:05');
+  assert.equal(formatThaiDateTime(iso), '18/12/2569 09:05 น.');
 });
 
 

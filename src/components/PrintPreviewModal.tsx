@@ -456,8 +456,8 @@ export function PrintPreviewModal({
                 <div className="text-center space-y-0.5 my-1">
                   <SignatureSlot state={requesterSigState} />
                   <div>({request.requester.fullName})</div>
-                  <div className="text-[11.5px] text-slate-600 tabular-nums">
-                    วันที่ {formatThaiDateFull(request.createdAt)}
+                  <div className="text-[11px] text-slate-600 tabular-nums">
+                    วันที่ {formatThaiDateTime(request.createdAt)}
                   </div>
                 </div>
               </div>
@@ -483,7 +483,12 @@ export function PrintPreviewModal({
                 <div className="text-center space-y-0.5 pt-0.5">
                   <SignatureSlot state={staffSigState} compact />
                   <div>({staffDisplayName || '...................................'})</div>
-                  <div className="text-[11.5px] text-slate-600">{staffDisplayTitle}</div>
+                  <div className="text-[11px] text-slate-600">{staffDisplayTitle}</div>
+                  <div className="text-[11px] text-slate-600 tabular-nums">
+                    {request.staffReview?.reviewedAt
+                      ? `วันที่ ${formatThaiDateTime(request.staffReview.reviewedAt)}`
+                      : 'วันที่ ......./......./....... เวลา ....... น.'}
+                  </div>
                 </div>
               </div>
 
@@ -508,7 +513,12 @@ export function PrintPreviewModal({
                 <div className="text-center space-y-0.5 pt-0.5">
                   <SignatureSlot state={headSigState} compact />
                   <div>({headName || '...................................'})</div>
-                  <div className="text-[11.5px] text-slate-600">{headTitle}</div>
+                  <div className="text-[11px] text-slate-600">{headTitle}</div>
+                  <div className="text-[11px] text-slate-600 tabular-nums">
+                    {request.headApproval?.approvedAt
+                      ? `วันที่ ${formatThaiDateTime(request.headApproval.approvedAt)}`
+                      : 'วันที่ ......./......./....... เวลา ....... น.'}
+                  </div>
                 </div>
               </div>
             </div>
@@ -556,10 +566,10 @@ export function PrintPreviewModal({
                     <div className="text-[12px] text-slate-700">
                       {formatPositionTitle(returnStaffTitle)}
                     </div>
-                    <div className="text-[12px] text-slate-600 tabular-nums">
+                    <div className="text-[11.5px] text-slate-600 tabular-nums">
                       {request.returnInfo?.staffCheckedAt
-                        ? `วันที่ ${formatThaiDateFull(request.returnInfo.staffCheckedAt)}`
-                        : 'วันที่ ........ / ........ / ........'}
+                        ? `วันที่ ${formatThaiDateTime(request.returnInfo.staffCheckedAt)}`
+                        : 'วันที่ ......./......./....... เวลา ....... น.'}
                     </div>
                   </div>
 
@@ -580,10 +590,10 @@ export function PrintPreviewModal({
                     <div className="text-[12px] text-slate-700">
                       {formatPositionTitle(returnHeadTitle)}
                     </div>
-                    <div className="text-[12px] text-slate-600 tabular-nums">
+                    <div className="text-[11.5px] text-slate-600 tabular-nums">
                       {request.returnInfo?.headAcknowledgedAt
-                        ? `วันที่ ${formatThaiDateFull(request.returnInfo.headAcknowledgedAt)}`
-                        : 'วันที่ ........ / ........ / ........'}
+                        ? `วันที่ ${formatThaiDateTime(request.returnInfo.headAcknowledgedAt)}`
+                        : 'วันที่ ......./......./....... เวลา ....... น.'}
                     </div>
                   </div>
                 </div>

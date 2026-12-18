@@ -909,6 +909,15 @@ export function toDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Formats a Date into local YYYY-MM-DDTHH:mm (24-hour local clock) for accurate action timestamps.
+ */
+export function toLocalDateTimeIso(date: Date = new Date()): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  return `${toDateKey(date)}T${hh}:${mi}`;
+}
+
 export interface PaginatedResult<T> {
   items: T[];
   totalItems: number;

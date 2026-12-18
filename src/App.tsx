@@ -98,6 +98,7 @@ import {
   resolveRoleSignatory,
   resolveSavedRequesterInfo,
   syncSignatoriesFromUsers,
+  toLocalDateTimeIso,
 } from './utils/workflow';
 import { AnalyticsView } from './components/AnalyticsView';
 import { DashboardView } from './components/DashboardView';
@@ -825,7 +826,7 @@ export default function App() {
   ) => {
     const targetYear = settings.activeAcademicYear;
     const docNumber = generateDocNumber('equipment', requests, targetYear);
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
     const created: EquipmentRequest = {
       ...payload,
       id: `req-${Date.now()}`,
@@ -863,7 +864,7 @@ export default function App() {
   ) => {
     const targetYear = settings.activeAcademicYear;
     const docNumber = generateDocNumber('studio', requests, targetYear);
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
     const created: StudioRequest = {
       ...payload,
       id: `req-st-${Date.now()}`,
@@ -898,7 +899,7 @@ export default function App() {
     assignedHeadUnit: HeadUnit,
     note: string
   ) => {
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
     const staffSig = resolveRoleSignatory({
       targetRole: 'staff',
       users: managedUsers,
@@ -932,7 +933,7 @@ export default function App() {
   };
 
   const handleStaffReject = async (requestId: string, reason: string) => {
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
     const staffSig = resolveRoleSignatory({
       targetRole: 'staff',
       users: managedUsers,
@@ -987,7 +988,7 @@ export default function App() {
         actualHeadUnit: finalAccess.headDepartment,
       },
     });
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
 
     try {
       await updateRequestWithStockTransaction(
@@ -1040,7 +1041,7 @@ export default function App() {
         actualHeadUnit: finalAccess.headDepartment,
       },
     });
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
 
     try {
       await updateRequestInFirestore(requestId, {
@@ -1066,7 +1067,7 @@ export default function App() {
   const handleInitiateReturn = async (requestId: string) => {
     const target = requests.find((r) => r.id === requestId);
     if (!target || target.type !== 'equipment') return;
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
     try {
       await updateRequestInFirestore(requestId, {
         status: 'return_pending_staff',
@@ -1088,7 +1089,7 @@ export default function App() {
   ) => {
     const target = requests.find((r) => r.id === requestId);
     if (!target || target.type !== 'equipment') return;
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
     const staffSig = resolveRoleSignatory({
       targetRole: 'staff',
       users: managedUsers,
@@ -1142,7 +1143,7 @@ export default function App() {
         actualHeadUnit: finalAccess.headDepartment,
       },
     });
-    const nowIso = new Date().toISOString().slice(0, 16);
+    const nowIso = toLocalDateTimeIso();
 
     try {
       await updateRequestWithStockTransaction(
