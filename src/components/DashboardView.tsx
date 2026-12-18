@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   BellRing,
@@ -402,7 +403,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigate('form-01')}
-            className="px-4 py-2.5 bg-[#009EF7] hover:bg-[#0089D6] text-white text-sm font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-sky-500/20 transition-colors"
+            className="px-4 py-2.5 bg-[#009EF7] hover:bg-[#0089D6] text-white text-sm font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-sky-500/20 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
           >
             <FilePlus2 className="w-4 h-4 text-white" />
             <span>ขอยืมอุปกรณ์ (ศน.ศส.01)</span>
@@ -410,7 +411,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigate('form-02', selectedDateKey)}
-            className="px-4 py-2.5 bg-[#1D63B8] hover:bg-[#15519B] text-white text-sm font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-blue-900/15 transition-colors"
+            className="px-4 py-2.5 bg-[#1D63B8] hover:bg-[#15519B] text-white text-sm font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm shadow-blue-900/15 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
           >
             <Video className="w-4 h-4 text-sky-200" />
             <span>ขอใช้ห้องสตูดิโอ (ศน.ศส.02)</span>
@@ -424,9 +425,12 @@ export function DashboardView({
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5"
       >
         {/* Featured Hero KPI Card (#131540 Dark Navy + Pink/Sky Progress Bar) */}
-        <div
+        <motion.div
           data-testid="hero-kpi-card"
-          className="relative overflow-hidden bg-[#131540] text-white rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0, ease: 'easeOut' }}
+          className="relative overflow-hidden bg-[#131540] text-white rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
         >
           <div
             aria-hidden="true"
@@ -477,10 +481,15 @@ export function DashboardView({
               />
             </div>
           </div>
-        </div>
+        </motion.div>
 
         {/* White Bento KPI Card 2: Pending Requests */}
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.05, ease: 'easeOut' }}
+          className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        >
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-sm font-medium text-slate-500">คำร้องรอดำเนินการ</div>
@@ -496,10 +505,15 @@ export function DashboardView({
             <span>รอตรวจสอบ / รออนุมัติ / รอรับคืน</span>
             <span className="font-semibold text-amber-600 shrink-0">รอดำเนินการ</span>
           </div>
-        </div>
+        </motion.div>
 
         {/* White Bento KPI Card 3: Overdue Equipment */}
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.1, ease: 'easeOut' }}
+          className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        >
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-sm font-medium text-slate-500">รายการเกินกำหนดคืน</div>
@@ -533,10 +547,15 @@ export function DashboardView({
               {metrics.overdueCount > 0 ? 'เร่งด่วน' : 'ปกติ'}
             </span>
           </div>
-        </div>
+        </motion.div>
 
         {/* White Bento KPI Card 4: Today Studio Queue */}
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.15, ease: 'easeOut' }}
+          className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        >
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-sm font-medium text-slate-500">คิวห้องสตูดิโอวันนี้</div>
@@ -552,11 +571,17 @@ export function DashboardView({
             <span>รายการที่อนุมัติแล้ว</span>
             <span className="font-semibold text-[#009EF7] shrink-0">{formatThaiDate(todayKey)}</span>
           </div>
-        </div>
+        </motion.div>
       </section>
 
       {/* Bento Row 2: Interactive Calendar (Studio / Equipment Mode Switch) & Selected Day Schedule */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <motion.section
+        initial={{ opacity: 0, y: 10 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+      >
         <div className="lg:col-span-8 bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-6 py-5 bg-white border-b border-slate-100 flex flex-col gap-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -584,28 +609,44 @@ export function DashboardView({
                   role="tab"
                   aria-selected={calendarMode === 'studio'}
                   onClick={() => setCalendarMode('studio')}
-                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  className={`relative px-3.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors duration-150 ${
                     calendarMode === 'studio'
-                      ? 'bg-[#131540] text-white shadow-xs'
+                      ? 'text-white'
                       : 'text-slate-600 hover:text-[#131540]'
                   }`}
                 >
-                  <Video className="w-3.5 h-3.5" />
-                  <span>ห้องสตูดิโอ</span>
+                  {calendarMode === 'studio' && (
+                    <motion.span
+                      layoutId="dashboardCalendarMode"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-[#131540] shadow-xs"
+                    />
+                  )}
+                  <Video className="relative z-10 w-3.5 h-3.5" />
+                  <span className="relative z-10">ห้องสตูดิโอ</span>
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={calendarMode === 'equipment'}
                   onClick={() => setCalendarMode('equipment')}
-                  className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  className={`relative px-3.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors duration-150 ${
                     calendarMode === 'equipment'
-                      ? 'bg-[#009EF7] text-white shadow-xs'
+                      ? 'text-white'
                       : 'text-slate-600 hover:text-[#131540]'
                   }`}
                 >
-                  <Package className="w-3.5 h-3.5" />
-                  <span>อุปกรณ์สื่อฯ</span>
+                  {calendarMode === 'equipment' && (
+                    <motion.span
+                      layoutId="dashboardCalendarMode"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-[#009EF7] shadow-xs"
+                    />
+                  )}
+                  <Package className="relative z-10 w-3.5 h-3.5" />
+                  <span className="relative z-10">อุปกรณ์สื่อฯ</span>
                 </button>
               </div>
             </div>
@@ -668,7 +709,15 @@ export function DashboardView({
             </div>
           </div>
 
-          <div key={calendarMode} className="p-5 sm:p-6 animate-view-enter">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={calendarMode}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="p-5 sm:p-6"
+            >
             <div className="grid grid-cols-7 border-t border-l border-slate-200 rounded-lg overflow-hidden">
               {WEEKDAYS_TH.map((dayName, idx) => {
                 const isWeekendCol = idx === 0 || idx === 6;
@@ -955,7 +1004,8 @@ export function DashboardView({
                 วันหยุดนักขัตฤกษ์ (ไทย)
               </span>
             </div>
-          </div>
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {/* Selected Date Schedule Panel (Studio or Equipment) */}
@@ -985,7 +1035,7 @@ export function DashboardView({
                   ? onNavigate('form-02', selectedDateKey)
                   : onNavigate('form-01')
               }
-              className={`px-3.5 py-1.5 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer shadow-xs transition-colors ${
+              className={`px-3.5 py-1.5 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] ${
                 calendarMode === 'studio'
                   ? 'bg-[#1D63B8] hover:bg-[#15519B]'
                   : 'bg-[#009EF7] hover:bg-[#0089D6]'
@@ -995,7 +1045,15 @@ export function DashboardView({
             </button>
           </div>
 
-          <div key={`${calendarMode}-${selectedDateKey}`} className="p-5 space-y-3 animate-view-enter">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${calendarMode}-${selectedDateKey}`}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="p-5 space-y-3"
+            >
             {calendarMode === 'studio' ? (
               selectedDayStudioBookings.length === 0 ? (
                 <div className="py-8 text-center">
@@ -1116,12 +1174,19 @@ export function DashboardView({
                 );
               })
             )}
-          </div>
+            </motion.div>
+          </AnimatePresence>
         </aside>
-      </section>
+      </motion.section>
 
       {/* Bento Row 3: Recent 5 Requests Activity Table */}
-      <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+      <motion.section
+        initial={{ opacity: 0, y: 10 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden"
+      >
         <div className="px-6 py-5 bg-white border-b border-slate-100 flex items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-[#131540]">
@@ -1253,7 +1318,7 @@ export function DashboardView({
                           type="button"
                           onClick={() => onPrintRequest(req)}
                           aria-label={`พิมพ์เอกสาร ${req.docNumber}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#0F294A] border border-slate-200 hover:border-slate-300 rounded-md bg-white cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#0F294A] border border-slate-200 hover:border-slate-300 rounded-md bg-white cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97]"
                         >
                           <Printer className="w-3.5 h-3.5" />
                           <span>PDF</span>
@@ -1266,7 +1331,7 @@ export function DashboardView({
             </tbody>
           </table>
         </div>
-      </section>
+      </motion.section>
     </div>
   );
 }

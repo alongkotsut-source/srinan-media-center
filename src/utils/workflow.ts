@@ -1250,7 +1250,7 @@ export function isSafeImageUrl(rawUrl: string | null | undefined): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   if (/^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
-    return trimmed.length <= 700_000;
+    return trimmed.length <= 950_000;
   }
   try {
     const parsed = new URL(trimmed);

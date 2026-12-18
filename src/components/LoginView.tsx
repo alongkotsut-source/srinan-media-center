@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import { AlertCircle, Loader2, ShieldCheck, X } from 'lucide-react';
 import { GoogleMark } from './LandingView';
 import { SchoolCrest } from './SchoolCrest';
@@ -26,18 +27,28 @@ export function LoginView({
   onClose,
 }: LoginViewProps) {
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label="เข้าสู่ระบบด้วยอีเมล Google (@srinan.ac.th)"
-      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4 animate-modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
+      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && onClose && !isSigningIn) {
           onClose();
         }
       }}
     >
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden animate-modal-pop flex flex-col">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 6 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+      >
         {/* Modal Header */}
         <div className="px-6 py-5 bg-[#131540] text-white flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -106,7 +117,7 @@ export function LoginView({
             onClick={onGoogleSignIn}
             disabled={isSigningIn}
             data-testid="modal-google-signin-button"
-            className="w-full py-3 px-4 bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2.5 cursor-pointer shadow-sm"
+            className="w-full py-3 px-4 bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2.5 cursor-pointer shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
           >
             {isSigningIn ? (
               <>
@@ -125,7 +136,7 @@ export function LoginView({
             เชื่อมต่อและยืนยันตัวตนจริงผ่าน Firebase Authentication &amp; Cloud Firestore
           </p>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

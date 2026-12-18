@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   AlertCircle,
   AlertTriangle,
   CalendarCheck2,
   Info,
+  Loader2,
   Plus,
   Send,
   Trash2,
@@ -41,7 +43,7 @@ interface StudioFormViewProps {
       StudioRequest,
       'id' | 'docNumber' | 'academicYear' | 'status' | 'createdAt' | 'createdByEmail'
     >
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 interface DraftSlot extends TimeSlot {
@@ -111,6 +113,7 @@ export function StudioFormView({
   const [coordinatorName, setCoordinatorName] = useState('');
   const [coordinatorPhone, setCoordinatorPhone] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (prefillDate) {
@@ -191,8 +194,9 @@ export function StudioFormView({
     setSlots((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
 
     if (!fullName.trim() || !phone.trim()) {
       setErrorMsg('กรุณากรอกชื่อ-นามสกุลและเบอร์โทรศัพท์ผู้ขอใช้');
@@ -232,36 +236,43 @@ export function StudioFormView({
     }));
 
     setErrorMsg('');
-    onSubmit({
-      type: 'studio',
-      requester:
-        requesterType === 'teacher'
-          ? {
-              type: 'teacher',
-              fullName: fullName.trim(),
-              phone: phone.trim(),
-              position: position.trim(),
-              department: resolvedDepartment,
-            }
-          : {
-              type: 'student',
-              fullName: fullName.trim(),
-              phone: phone.trim(),
-              grade: grade.trim(),
-              studentNumber: studentNumber.trim(),
-              studentId: studentId.trim(),
-              advisorName: advisorName.trim() || undefined,
-              subject: subject.trim(),
-            },
-      activityName: activityName.trim(),
-      attendeeCount,
-      subject: requesterType === 'student' ? subject.trim() : undefined,
-      startDateTime: cleanSlots[0].startDateTime,
-      endDateTime: cleanSlots[0].endDateTime,
-      timeSlots: cleanSlots,
-      coordinatorName: coordinatorName.trim(),
-      coordinatorPhone: coordinatorPhone.trim(),
-    });
+    setSubmitting(true);
+    try {
+      await Promise.resolve(
+        onSubmit({
+          type: 'studio',
+          requester:
+            requesterType === 'teacher'
+              ? {
+                  type: 'teacher',
+                  fullName: fullName.trim(),
+                  phone: phone.trim(),
+                  position: position.trim(),
+                  department: resolvedDepartment,
+                }
+              : {
+                  type: 'student',
+                  fullName: fullName.trim(),
+                  phone: phone.trim(),
+                  grade: grade.trim(),
+                  studentNumber: studentNumber.trim(),
+                  studentId: studentId.trim(),
+                  advisorName: advisorName.trim() || undefined,
+                  subject: subject.trim(),
+                },
+          activityName: activityName.trim(),
+          attendeeCount,
+          subject: requesterType === 'student' ? subject.trim() : undefined,
+          startDateTime: cleanSlots[0].startDateTime,
+          endDateTime: cleanSlots[0].endDateTime,
+          timeSlots: cleanSlots,
+          coordinatorName: coordinatorName.trim(),
+          coordinatorPhone: coordinatorPhone.trim(),
+        })
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -313,13 +324,21 @@ export function StudioFormView({
                   isRequesterDirtyRef.current = true;
                   setRequesterType('teacher');
                 }}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                   requesterType === 'teacher'
-                    ? 'bg-[#1D63B8] text-white'
+                    ? 'text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                ครู / บุคลากร
+                {requesterType === 'teacher' && (
+                  <motion.span
+                    layoutId="stRequesterType"
+                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                    className="absolute inset-0 bg-[#1D63B8] rounded-md shadow-2xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">ครู / บุคลากร</span>
               </button>
               <button
                 type="button"
@@ -327,13 +346,21 @@ export function StudioFormView({
                   isRequesterDirtyRef.current = true;
                   setRequesterType('student');
                 }}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                   requesterType === 'student'
-                    ? 'bg-[#1D63B8] text-white'
+                    ? 'text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                นักเรียน
+                {requesterType === 'student' && (
+                  <motion.span
+                    layoutId="stRequesterType"
+                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                    className="absolute inset-0 bg-[#1D63B8] rounded-md shadow-2xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">นักเรียน</span>
               </button>
             </div>
           </div>
@@ -525,7 +552,7 @@ export function StudioFormView({
             <button
               type="button"
               onClick={handleAddSlot}
-              className="px-3.5 py-1.5 text-xs font-medium bg-white hover:bg-sky-50 text-[#0F294A] border border-sky-300 rounded-lg inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap cursor-pointer"
+              className="px-3.5 py-1.5 text-xs font-medium bg-white hover:bg-sky-50 text-[#0F294A] border border-sky-300 rounded-lg hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-[#1D63B8]" />
               <span>เพิ่มวันและช่วงเวลา</span>
@@ -732,11 +759,11 @@ export function StudioFormView({
         <div className="flex items-center justify-end gap-3 pt-2">
           <button
             type="submit"
-            disabled={Boolean(multiConflict)}
-            className="px-6 py-2.5 bg-[#131540] hover:bg-[#1E2258] disabled:bg-slate-300 disabled:text-slate-500 text-white text-sm font-semibold rounded-xl transition-colors inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-sm"
+            disabled={Boolean(multiConflict) || submitting}
+            className="px-6 py-2.5 bg-[#131540] hover:bg-[#1E2258] disabled:bg-slate-300 disabled:text-slate-500 text-white text-sm font-semibold rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] disabled:hover:translate-y-0 disabled:hover:shadow-none transition-all duration-150 inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-sm"
           >
-            <Send className="w-4 h-4" />
-            <span>ส่งคำร้องขอใช้ห้องสตูดิโอ (ศน.ศส.02)</span>
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            <span>{submitting ? 'กำลังส่งคำร้อง...' : 'ส่งคำร้องขอใช้ห้องสตูดิโอ (ศน.ศส.02)'}</span>
           </button>
         </div>
       </form>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
@@ -134,7 +135,7 @@ export function LandingView({
               disabled={isSigningIn}
               onClick={onGoogleSignIn}
               data-testid="landing-nav-login-button"
-              className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 rounded-xl inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              className="px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
             >
               {isSigningIn ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -178,7 +179,7 @@ export function LandingView({
                   disabled={isSigningIn}
                   onClick={onGoogleSignIn}
                   data-testid="landing-google-login-button"
-                  className="px-6 py-3.5 bg-white hover:bg-slate-50 disabled:opacity-70 text-[#131540] border border-slate-200 hover:border-slate-300 rounded-2xl shadow-sm hover:shadow-md text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-3 whitespace-nowrap cursor-pointer"
+                  className="px-6 py-3.5 bg-white hover:bg-slate-50 disabled:opacity-70 text-[#131540] border border-slate-200 hover:border-slate-300 rounded-2xl shadow-sm hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-3 whitespace-nowrap cursor-pointer"
                 >
                   {isSigningIn ? (
                     <Loader2 className="w-5 h-5 animate-spin text-[#009EF7] shrink-0" />
@@ -236,7 +237,12 @@ export function LandingView({
             </div>
 
             {/* Right Visual Showcase with Measured Contrast Scrim */}
-            <div className="lg:col-span-6 flex">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, ease: 'easeOut' }}
+              className="lg:col-span-6 flex"
+            >
               <div className="relative w-full min-h-[360px] sm:min-h-[390px] lg:min-h-[420px] rounded-2xl overflow-hidden shadow-lg border border-slate-200/80 bg-[#131540] flex flex-col justify-end">
                 {!imgFailed ? (
                   <img
@@ -318,13 +324,17 @@ export function LandingView({
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           </div>
         </section>
 
         {/* Asymmetric Bento Capabilities Section */}
-        <section
+        <motion.section
           id="services"
+          initial={{ opacity: 0, y: 10 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.08 }}
+          transition={{ duration: 0.22, ease: 'easeOut' }}
           className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pb-12 lg:pb-16 space-y-6"
         >
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -340,7 +350,7 @@ export function LandingView({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Featured Dark Navy Bento Card (#131540) */}
-            <div className="lg:col-span-5 relative overflow-hidden bg-[#131540] text-white rounded-2xl shadow-sm p-7 flex flex-col justify-between gap-6">
+            <div className="lg:col-span-5 relative overflow-hidden bg-[#131540] text-white rounded-2xl shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-150 p-7 flex flex-col justify-between gap-6">
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full bg-[#009EF7]/20 blur-2xl"
@@ -364,7 +374,7 @@ export function LandingView({
 
             {/* Right Bento Pair (White rounded-2xl shadow-sm) */}
             <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4">
+              <div className="bg-white border border-slate-100 rounded-2xl shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-150 p-6 flex flex-col justify-between gap-4">
                 <div className="space-y-3">
                   <div className="w-11 h-11 rounded-xl bg-[#F1FAFF] text-[#009EF7] flex items-center justify-center">
                     <Calendar className="w-5 h-5" />
@@ -382,7 +392,7 @@ export function LandingView({
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 flex flex-col justify-between gap-4">
+              <div className="bg-white border border-slate-100 rounded-2xl shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-150 p-6 flex flex-col justify-between gap-4">
                 <div className="space-y-3">
                   <div className="w-11 h-11 rounded-xl bg-rose-50 text-[#F1416C] flex items-center justify-center">
                     <FileText className="w-5 h-5" />
@@ -401,11 +411,15 @@ export function LandingView({
               </div>
             </div>
           </div>
-        </section>
+        </motion.section>
 
         {/* 3-Step Usage Flow */}
-        <section
+        <motion.section
           id="workflow"
+          initial={{ opacity: 0, y: 10 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.08 }}
+          transition={{ duration: 0.22, ease: 'easeOut' }}
           className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pb-14"
         >
           <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 sm:p-8">
@@ -422,7 +436,7 @@ export function LandingView({
                 type="button"
                 disabled={isSigningIn}
                 onClick={onGoogleSignIn}
-                className="px-4 py-2.5 bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 text-white text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                className="px-4 py-2.5 bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 text-white text-xs sm:text-sm font-semibold rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
               >
                 <GoogleMark className="w-4 h-4 bg-white rounded-full p-0.5 shrink-0" />
                 <span>เริ่มใช้งานตอนนี้</span>
@@ -459,7 +473,7 @@ export function LandingView({
               </div>
             </div>
           </div>
-        </section>
+        </motion.section>
       </main>
 
       {/* Quiet Institutional Footer */}

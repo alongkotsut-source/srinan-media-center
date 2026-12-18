@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Bar,
   BarChart,
@@ -244,7 +245,7 @@ export function AnalyticsView({
         <button
           type="button"
           onClick={handleExportCsv}
-          className="px-4 py-2 text-xs font-medium bg-white hover:bg-slate-50 text-[#0F294A] border border-slate-300 rounded-lg inline-flex items-center gap-2 self-start sm:self-auto whitespace-nowrap cursor-pointer"
+          className="px-4 py-2 text-xs font-medium bg-white hover:bg-slate-50 text-[#0F294A] border border-slate-300 rounded-lg inline-flex items-center gap-2 self-start sm:self-auto whitespace-nowrap cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
         >
           <Download className="w-4 h-4 text-[#1D63B8]" />
           <span>ส่งออกรายงาน CSV</span>
@@ -253,7 +254,12 @@ export function AnalyticsView({
 
       {/* Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[#131540] text-white rounded-2xl shadow-sm p-5">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0, ease: 'easeOut' }}
+          className="bg-[#131540] text-white rounded-2xl shadow-sm p-5 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        >
           <div className="text-xs font-medium text-white/80">คำร้องทั้งหมด ({yearLabel})</div>
           <div className="font-display text-2xl font-bold text-white tabular-nums mt-1.5">
             {requests.length}
@@ -261,29 +267,50 @@ export function AnalyticsView({
           <div className="mt-3 h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
             <div className="h-full w-3/4 rounded-full bg-gradient-to-r from-[#F1416C] to-[#009EF7]" />
           </div>
-        </div>
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-5">
+        </motion.div>
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.05, ease: 'easeOut' }}
+          className="bg-white border border-slate-100 rounded-2xl shadow-sm p-5 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        >
           <div className="text-xs font-medium text-slate-500">ใบยืมอุปกรณ์ (ศน.ศส.01)</div>
           <div className="font-display text-2xl font-bold text-[#131540] tabular-nums mt-1.5">
             {totalEquipmentRequests}
           </div>
-        </div>
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-5">
+        </motion.div>
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.1, ease: 'easeOut' }}
+          className="bg-white border border-slate-100 rounded-2xl shadow-sm p-5 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        >
           <div className="text-xs font-medium text-slate-500">จองห้องสตูดิโอ (ศน.ศส.02)</div>
           <div className="font-display text-2xl font-bold text-[#009EF7] tabular-nums mt-1.5">
             {totalStudioRequests}
           </div>
-        </div>
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-5">
+        </motion.div>
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.15, ease: 'easeOut' }}
+          className="bg-white border border-slate-100 rounded-2xl shadow-sm p-5 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        >
           <div className="text-xs font-medium text-slate-500">อุปกรณ์พร้อมให้บริการ</div>
           <div className="font-display text-2xl font-bold text-emerald-600 tabular-nums mt-1.5">
             {availableStockUnits} / {totalStockUnits}
           </div>
-        </div>
+        </motion.div>
       </div>
 
       {/* Row 1: Monthly Bar Chart + Top 5 Equipment */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-5"
+      >
         <section className="lg:col-span-7 bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-6 py-4 bg-white border-b border-slate-100">
             <h2 className="font-display text-base font-semibold text-[#131540]">
@@ -381,10 +408,16 @@ export function AnalyticsView({
             )}
           </div>
         </section>
-      </div>
+      </motion.div>
 
       {/* Row 2: Pie Charts (Requester Group & Status Distribution) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="grid grid-cols-1 md:grid-cols-2 gap-6"
+      >
         <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
           <div className="px-5 sm:px-6 py-4 bg-[#F4F6FA] border-b border-slate-200">
             <h2 className="font-display text-base font-semibold text-[#0F294A]">
@@ -468,10 +501,16 @@ export function AnalyticsView({
             )}
           </div>
         </section>
-      </div>
+      </motion.div>
 
       {/* Complete Paginated Request Statistics Table */}
-      <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+      <motion.section
+        initial={{ opacity: 0, y: 10 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.08 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden"
+      >
         <div className="px-6 py-4 bg-white border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-[#131540]">
@@ -490,20 +529,29 @@ export function AnalyticsView({
                   ['equipment', 'ศน.ศส.01'],
                   ['studio', 'ศน.ศส.02'],
                 ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setTableTypeFilter(val)}
-                  className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    tableTypeFilter === val
-                      ? 'bg-[#131540] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-[#131540]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([val, label]) => {
+                const isActive = tableTypeFilter === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setTableTypeFilter(val)}
+                    className={`relative px-3 py-1 text-xs font-semibold rounded-lg transition-colors duration-150 cursor-pointer ${
+                      isActive ? 'text-white' : 'text-slate-600 hover:text-[#131540]'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="analyticsTableTypeFilter"
+                        transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                        className="absolute inset-0 bg-[#131540] rounded-lg shadow-xs"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10">{label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="relative w-full sm:w-56">
@@ -542,7 +590,7 @@ export function AnalyticsView({
                 </tr>
               ) : (
                 paginatedTable.items.map((req) => (
-                  <tr key={req.id} className="hover:bg-slate-50/70">
+                  <tr key={req.id} className="hover:bg-slate-50/70 transition-colors duration-150">
                     <td className="py-3 px-4 font-semibold text-[#0F294A] tabular-nums whitespace-nowrap">
                       {req.docNumber}
                     </td>
@@ -601,7 +649,7 @@ export function AnalyticsView({
                         type="button"
                         onClick={() => onPrintRequest(req)}
                         aria-label={`พิมพ์เอกสาร ${req.docNumber}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#0F294A] border border-slate-200 rounded-md bg-white cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#0F294A] border border-slate-200 rounded-md bg-white hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer"
                       >
                         <Printer className="w-3.5 h-3.5" />
                         <span>PDF</span>
@@ -613,7 +661,7 @@ export function AnalyticsView({
             </tbody>
           </table>
         </div>
-      </section>
+      </motion.section>
 
       <PaginationBar
         label="แบ่งหน้าตารางสถิติคำร้อง"

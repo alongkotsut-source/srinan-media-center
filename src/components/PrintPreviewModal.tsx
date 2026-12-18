@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import { Printer, X } from 'lucide-react';
 import type { ServiceRequest, SignatureSize, SystemSettings } from '../types';
 import {
@@ -172,13 +173,23 @@ export function PrintPreviewModal({
     getHeadUnitLabel(assignedUnit);
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label={`ตัวอย่างเอกสารก่อนพิมพ์ ${request.docNumber}`}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
       className="print-only-root fixed inset-0 z-50 bg-slate-900/65 flex flex-col items-center p-2 sm:p-5 overflow-hidden print:p-0 print:m-0 print:bg-white print:overflow-visible print:static"
     >
-      <div className="w-full max-w-[210mm] max-h-full flex flex-col rounded-xl overflow-hidden shadow-2xl print-only-root print:rounded-none print:shadow-none print:max-h-none print:overflow-visible print:p-0 print:m-0">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.97, y: 6 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 4 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        className="w-full max-w-[210mm] max-h-full flex flex-col rounded-xl overflow-hidden shadow-2xl print-only-root print:rounded-none print:shadow-none print:max-h-none print:overflow-visible print:p-0 print:m-0"
+      >
         {/* Modal Control Bar (hidden on print) */}
         <div className="no-print w-full bg-[#0F294A] text-white px-5 py-3 flex items-center justify-between gap-4 shrink-0">
           <div className="text-sm font-medium truncate">
@@ -188,7 +199,7 @@ export function PrintPreviewModal({
             <button
               type="button"
               onClick={() => window.print()}
-              className="px-4 py-1.5 bg-white text-[#0F294A] hover:bg-sky-50 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-1.5 bg-white text-[#0F294A] hover:bg-sky-50 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
             >
               <Printer className="w-4 h-4" />
               <span>สั่งพิมพ์ / บันทึก PDF</span>
@@ -566,7 +577,7 @@ export function PrintPreviewModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

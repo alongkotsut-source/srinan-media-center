@@ -2,13 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Image as ImageIcon,
   ImagePlus,
   Link2,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Star,
@@ -17,7 +20,10 @@ import {
   Users,
 } from 'lucide-react';
 import type { HeadUnit, SystemSettings, UserRole } from '../types';
-import type { FirestoreUserProfile } from '../services/firestoreService';
+import {
+  PUBLIC_SETTINGS_RULE_SNIPPET,
+  type FirestoreUserProfile,
+} from '../services/firestoreService';
 import {
   getHeadUnitLabel,
   getRoleLabel,
@@ -35,6 +41,8 @@ interface SettingsViewProps {
   usersList: FirestoreUserProfile[];
   usersLoadError?: string;
   publicSyncWarning?: string;
+  checkingPublicAccess?: boolean;
+  onRecheckPublicAccess?: () => void;
   onSaveSettings: (next: SystemSettings) => boolean | void | Promise<boolean | void>;
   onUpsertUserRole: (params: {
     email: string;
@@ -168,6 +176,8 @@ export function SettingsView({
   usersList,
   usersLoadError = '',
   publicSyncWarning = '',
+  checkingPublicAccess = false,
+  onRecheckPublicAccess,
   onSaveSettings,
   onUpsertUserRole,
   onDeleteUserRole,
@@ -185,6 +195,7 @@ export function SettingsView({
   );
   const [logoError, setLogoError] = useState('');
   const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+  const [copiedPublicRule, setCopiedPublicRule] = useState(false);
 
   // Landing Hero Image state (Upload + URL)
   const heroFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -220,6 +231,8 @@ export function SettingsView({
   const [accHeadUnit, setAccHeadUnit] = useState<HeadUnit>('media_head');
   const [accError, setAccError] = useState('');
   const [syncingAccountEmail, setSyncingAccountEmail] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [addingYear, setAddingYear] = useState(false);
 
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -232,6 +245,7 @@ export function SettingsView({
 
   // --- Academic Year handlers ---
   const handleAddAcademicYear = async () => {
+    if (addingYear) return;
     const cleaned = newYearInput.trim();
     if (!validateAcademicYear(cleaned)) {
       setYearError('กรุณากรอกปีการศึกษาเป็นตัวเลข พ.ศ. 4 หลัก (เช่น 2570)');
@@ -245,12 +259,17 @@ export function SettingsView({
     const updated: SystemSettings = { ...draft, academicYears: nextYears };
     setDraft(updated);
     setYearError('');
-    const ok = await onSaveSettings(updated);
-    if (ok !== false) {
-      setNewYearInput('');
-      flashSaved();
-    } else {
-      setDraft(settings);
+    setAddingYear(true);
+    try {
+      const ok = await onSaveSettings(updated);
+      if (ok !== false) {
+        setNewYearInput('');
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
+    } finally {
+      setAddingYear(false);
     }
   };
 
@@ -516,11 +535,17 @@ export function SettingsView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await onSaveSettings(draft);
-    if (ok !== false) {
-      flashSaved();
-    } else {
-      setDraft(settings);
+    if (savingSettings) return;
+    setSavingSettings(true);
+    try {
+      const ok = await onSaveSettings(draft);
+      if (ok !== false) {
+        flashSaved();
+      } else {
+        setDraft(settings);
+      }
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -588,10 +613,11 @@ export function SettingsView({
             <button
               type="button"
               onClick={handleAddAcademicYear}
-              className="px-4 py-2 text-sm font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+              disabled={addingYear}
+              className="px-4 py-2 text-sm font-medium bg-[#1D63B8] hover:bg-[#164E94] disabled:opacity-70 text-white rounded-lg hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer disabled:cursor-not-allowed"
             >
-              <Plus className="w-4 h-4" />
-              <span>เพิ่มปีการศึกษา</span>
+              {addingYear ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              <span>{addingYear ? 'กำลังเพิ่ม...' : 'เพิ่มปีการศึกษา'}</span>
             </button>
           </div>
 
@@ -661,12 +687,63 @@ export function SettingsView({
           {publicSyncWarning && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed"
+              className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed space-y-2.5"
             >
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-semibold">หน้าแรกก่อนเข้าสู่ระบบอาจยังไม่แสดงโลโก้/รูปภาพล่าสุด</div>
-                <div>{publicSyncWarning}</div>
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold">
+                    หน้าแรกก่อนเข้าสู่ระบบอาจยังไม่แสดงโลโก้/รูปภาพล่าสุดสำหรับผู้ใช้คนอื่น
+                  </div>
+                  <div className="text-amber-900">{publicSyncWarning}</div>
+                </div>
+              </div>
+
+              <pre className="bg-white/90 border border-amber-200 rounded-lg p-2.5 font-mono text-[11px] text-slate-800 overflow-x-auto select-all">
+                {PUBLIC_SETTINGS_RULE_SNIPPET}
+              </pre>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(PUBLIC_SETTINGS_RULE_SNIPPET)
+                      .then(() => {
+                        setCopiedPublicRule(true);
+                        setTimeout(() => setCopiedPublicRule(false), 2500);
+                      })
+                      .catch(() => {});
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedPublicRule ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>คัดลอกกฎแล้ว</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>คัดลอกกฎ Firestore</span>
+                    </>
+                  )}
+                </button>
+                {onRecheckPublicAccess && (
+                  <button
+                    type="button"
+                    disabled={checkingPublicAccess}
+                    onClick={onRecheckPublicAccess}
+                    className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${checkingPublicAccess ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {checkingPublicAccess ? 'กำลังตรวจสอบ...' : 'ตรวจสอบสิทธิ์อีกครั้ง'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -697,7 +774,7 @@ export function SettingsView({
                   type="button"
                   disabled={isProcessingLogo}
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] disabled:opacity-60 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] disabled:opacity-60 text-white rounded-lg hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   {isProcessingLogo ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -710,7 +787,7 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={handleResetLogo}
-                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg cursor-pointer"
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg hover:-translate-y-0.5 active:scale-[0.97] transition-all duration-150 cursor-pointer"
                   >
                     กลับไปใช้ตราสัญลักษณ์เริ่มต้น
                   </button>
@@ -732,7 +809,7 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={handleApplyLogoUrl}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-[#0F294A] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-[#0F294A] bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg hover:-translate-y-0.5 active:scale-[0.97] transition-all duration-150 whitespace-nowrap cursor-pointer"
                 >
                   ใช้ลิงก์โลโก้
                 </button>
@@ -824,7 +901,7 @@ export function SettingsView({
                     type="button"
                     disabled={isProcessingHero}
                     onClick={() => heroFileInputRef.current?.click()}
-                    className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-2 cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-2 cursor-pointer"
                   >
                     {isProcessingHero ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -867,7 +944,7 @@ export function SettingsView({
                     <button
                       type="button"
                       onClick={handleApplyHeroUrl}
-                      className="px-4 py-2 text-xs font-semibold bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg whitespace-nowrap cursor-pointer"
+                      className="px-4 py-2 text-xs font-semibold bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 whitespace-nowrap cursor-pointer"
                     >
                       ใช้รูปภาพจากลิงก์
                     </button>
@@ -1004,10 +1081,14 @@ export function SettingsView({
               type="button"
               onClick={handleAddAccount}
               disabled={Boolean(syncingAccountEmail)}
-              className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>เพิ่มรายชื่อและสิทธิ์เข้าใช้งาน</span>
+              {syncingAccountEmail ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <UserPlus className="w-3.5 h-3.5" />
+              )}
+              <span>{syncingAccountEmail ? 'กำลังบันทึก...' : 'เพิ่มรายชื่อและสิทธิ์เข้าใช้งาน'}</span>
             </button>
           </div>
 
@@ -1318,10 +1399,15 @@ export function SettingsView({
         <div className="flex justify-end">
           <button
             type="submit"
-            className="px-5 py-2.5 text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-2 cursor-pointer shadow-sm"
+            disabled={savingSettings}
+            className="px-5 py-2.5 text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 text-white rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-sm"
           >
-            <Save className="w-4 h-4" />
-            <span>บันทึกการตั้งค่าลง Firestore</span>
+            {savingSettings ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            <span>{savingSettings ? 'กำลังบันทึกการตั้งค่า...' : 'บันทึกการตั้งค่าลง Firestore'}</span>
           </button>
         </div>
       </form>

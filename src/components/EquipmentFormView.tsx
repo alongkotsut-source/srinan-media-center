@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, AlertTriangle, Plus, Send, Trash2 } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { AlertCircle, AlertTriangle, Loader2, Plus, Send, Trash2 } from 'lucide-react';
 import type {
   EquipmentItem,
   EquipmentRequest,
@@ -30,7 +31,7 @@ interface EquipmentFormViewProps {
       EquipmentRequest,
       'id' | 'docNumber' | 'academicYear' | 'status' | 'createdAt' | 'createdByEmail'
     >
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 interface DraftLine {
@@ -115,6 +116,7 @@ export function EquipmentFormView({
 
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const durationDays = useMemo(
     () => calculateDurationDays(borrowDateTime, returnDateTime),
@@ -155,8 +157,9 @@ export function EquipmentFormView({
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
 
     if (!fullName.trim()) {
       setErrorMsg('กรุณากรอกชื่อ-นามสกุลผู้ขอใช้');
@@ -210,35 +213,42 @@ export function EquipmentFormView({
     });
 
     setErrorMsg('');
-    onSubmit({
-      type: 'equipment',
-      requester:
-        requesterType === 'teacher'
-          ? {
-              type: 'teacher',
-              fullName: fullName.trim(),
-              phone: phone.trim(),
-              position: position.trim(),
-              department: resolvedDepartment,
-            }
-          : {
-              type: 'student',
-              fullName: fullName.trim(),
-              phone: phone.trim(),
-              grade: grade.trim(),
-              studentNumber: studentNumber.trim(),
-              studentId: studentId.trim(),
-              advisorName: advisorName.trim() || undefined,
-              subject: subject.trim(),
-            },
-      purpose: purpose.trim(),
-      location: location.trim(),
-      borrowDateTime,
-      returnDateTime,
-      durationDays,
-      items: resolvedItems,
-      acceptedTerms: true,
-    });
+    setSubmitting(true);
+    try {
+      await Promise.resolve(
+        onSubmit({
+          type: 'equipment',
+          requester:
+            requesterType === 'teacher'
+              ? {
+                  type: 'teacher',
+                  fullName: fullName.trim(),
+                  phone: phone.trim(),
+                  position: position.trim(),
+                  department: resolvedDepartment,
+                }
+              : {
+                  type: 'student',
+                  fullName: fullName.trim(),
+                  phone: phone.trim(),
+                  grade: grade.trim(),
+                  studentNumber: studentNumber.trim(),
+                  studentId: studentId.trim(),
+                  advisorName: advisorName.trim() || undefined,
+                  subject: subject.trim(),
+                },
+          purpose: purpose.trim(),
+          location: location.trim(),
+          borrowDateTime,
+          returnDateTime,
+          durationDays,
+          items: resolvedItems,
+          acceptedTerms: true,
+        })
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -292,13 +302,21 @@ export function EquipmentFormView({
                   isRequesterDirtyRef.current = true;
                   setRequesterType('teacher');
                 }}
-                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                   requesterType === 'teacher'
-                    ? 'bg-[#131540] text-white shadow-xs'
+                    ? 'text-white'
                     : 'text-slate-600 hover:text-[#131540]'
                 }`}
               >
-                ครู / บุคลากร
+                {requesterType === 'teacher' && (
+                  <motion.span
+                    layoutId="eqRequesterType"
+                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                    className="absolute inset-0 bg-[#131540] rounded-lg shadow-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">ครู / บุคลากร</span>
               </button>
               <button
                 type="button"
@@ -306,13 +324,21 @@ export function EquipmentFormView({
                   isRequesterDirtyRef.current = true;
                   setRequesterType('student');
                 }}
-                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                   requesterType === 'student'
-                    ? 'bg-[#131540] text-white shadow-xs'
+                    ? 'text-white'
                     : 'text-slate-600 hover:text-[#131540]'
                 }`}
               >
-                นักเรียน
+                {requesterType === 'student' && (
+                  <motion.span
+                    layoutId="eqRequesterType"
+                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                    className="absolute inset-0 bg-[#131540] rounded-lg shadow-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">นักเรียน</span>
               </button>
             </div>
           </div>
@@ -596,7 +622,7 @@ export function EquipmentFormView({
             <button
               type="button"
               onClick={handleAddLine}
-              className="px-3.5 py-2 text-xs font-medium bg-white hover:bg-sky-50 text-[#0F294A] border border-sky-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap self-start cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium bg-white hover:bg-sky-50 text-[#0F294A] border border-sky-200 rounded-lg hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap self-start cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[#1D63B8]" />
               <span>เพิ่มรายการอุปกรณ์</span>
@@ -726,10 +752,11 @@ export function EquipmentFormView({
         <div className="flex items-center justify-end gap-3 pt-2">
           <button
             type="submit"
-            className="px-6 py-2.5 bg-[#131540] hover:bg-[#1E2258] text-white text-sm font-semibold rounded-xl transition-colors inline-flex items-center gap-2 cursor-pointer shadow-sm"
+            disabled={submitting}
+            className="px-6 py-2.5 bg-[#131540] hover:bg-[#1E2258] disabled:opacity-70 text-white text-sm font-semibold rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-sm"
           >
-            <Send className="w-4 h-4" />
-            <span>ส่งคำร้องขอยืมอุปกรณ์ (ศน.ศส.01)</span>
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            <span>{submitting ? 'กำลังส่งคำร้อง...' : 'ส่งคำร้องขอยืมอุปกรณ์ (ศน.ศส.01)'}</span>
           </button>
         </div>
       </form>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Calendar, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
 import {
   formatThaiDate,
@@ -140,7 +141,6 @@ export function ThaiDateTimeInput({
 
   useLayoutEffect(() => {
     if (!calendarOpen) {
-      setPopoverCoords(null);
       return;
     }
     updatePopoverPosition();
@@ -293,30 +293,37 @@ export function ThaiDateTimeInput({
   }, [minuteVal]);
 
   const calendarPopover =
-    calendarOpen && typeof document !== 'undefined'
+    typeof document !== 'undefined'
       ? createPortal(
-          <div
-            ref={popoverRef}
-            role="dialog"
-            aria-label={`ปฏิทินเลือกวันและเวลาสำหรับ ${label}`}
-            style={
-              popoverCoords
-                ? {
-                    position: 'fixed',
-                    top: `${popoverCoords.top}px`,
-                    left: `${popoverCoords.left}px`,
-                    maxHeight: `${popoverCoords.maxHeight}px`,
-                    zIndex: 9999,
-                  }
-                : {
-                    position: 'fixed',
-                    top: '-9999px',
-                    left: '-9999px',
-                    zIndex: 9999,
-                  }
-            }
-            className="w-[310px] sm:w-[336px] max-w-[calc(100vw-16px)] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl p-3.5 space-y-3"
-          >
+          <AnimatePresence onExitComplete={() => setPopoverCoords(null)}>
+            {calendarOpen && (
+              <motion.div
+                key="thai-datepicker-popover"
+                ref={popoverRef}
+                role="dialog"
+                aria-label={`ปฏิทินเลือกวันและเวลาสำหรับ ${label}`}
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.15, ease: 'easeOut' }}
+                style={
+                  popoverCoords
+                    ? {
+                        position: 'fixed',
+                        top: `${popoverCoords.top}px`,
+                        left: `${popoverCoords.left}px`,
+                        maxHeight: `${popoverCoords.maxHeight}px`,
+                        zIndex: 9999,
+                      }
+                    : {
+                        position: 'fixed',
+                        top: '-9999px',
+                        left: '-9999px',
+                        zIndex: 9999,
+                      }
+                }
+                className="w-[310px] sm:w-[336px] max-w-[calc(100vw-16px)] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl p-3.5 space-y-3 origin-top-left"
+              >
             {/* Popover Header: Prev / Month & Year Selects / Next */}
             <div className="flex items-center justify-between gap-1.5">
               <button
@@ -484,7 +491,9 @@ export function ThaiDateTimeInput({
                 <span>ตกลง</span>
               </button>
             </div>
-          </div>,
+              </motion.div>
+            )}
+          </AnimatePresence>,
           document.body
         )
       : null;

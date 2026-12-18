@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   Check,
@@ -6,6 +7,7 @@ import {
   ClipboardCheck,
   FilePlus2,
   FileText,
+  Loader2,
   Lock,
   Pencil,
   Printer,
@@ -54,14 +56,22 @@ interface RequestsCenterViewProps {
   onChangeHeadUnit: (unit: HeadUnit) => void;
   onNavigate: (tab: NavTab) => void;
   onEditRequest: (request: ServiceRequest) => void;
-  onDeleteRequest: (requestId: string) => void;
-  onStaffForward: (requestId: string, assignedHeadUnit: HeadUnit, note: string) => void;
-  onStaffReject: (requestId: string, reason: string) => void;
-  onHeadApprove: (requestId: string, comment: string) => void;
-  onHeadReject: (requestId: string, reason: string) => void;
-  onInitiateReturn: (requestId: string) => void;
-  onStaffInspectReturn: (requestId: string, condition: ReturnCondition, note: string) => void;
-  onHeadAcknowledgeReturn: (requestId: string) => void;
+  onDeleteRequest: (requestId: string) => void | Promise<void>;
+  onStaffForward: (
+    requestId: string,
+    assignedHeadUnit: HeadUnit,
+    note: string
+  ) => void | Promise<void>;
+  onStaffReject: (requestId: string, reason: string) => void | Promise<void>;
+  onHeadApprove: (requestId: string, comment: string) => void | Promise<void>;
+  onHeadReject: (requestId: string, reason: string) => void | Promise<void>;
+  onInitiateReturn: (requestId: string) => void | Promise<void>;
+  onStaffInspectReturn: (
+    requestId: string,
+    condition: ReturnCondition,
+    note: string
+  ) => void | Promise<void>;
+  onHeadAcknowledgeReturn: (requestId: string) => void | Promise<void>;
   onPrintRequest: (request: ServiceRequest) => void;
 }
 
@@ -184,6 +194,22 @@ export function RequestsCenterView({
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [returnCondById, setReturnCondById] = useState<Record<string, ReturnCondition>>({});
   const [inlineErrorById, setInlineErrorById] = useState<Record<string, string>>({});
+  const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
+
+  const runCardAction = async (
+    reqId: string,
+    actionName: string,
+    fn: () => void | Promise<void>
+  ) => {
+    const key = `${reqId}:${actionName}`;
+    if (busyActionKey) return;
+    setBusyActionKey(key);
+    try {
+      await Promise.resolve(fn());
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
 
   const canManageAll = isStaffOrHigher(role);
   const today = useMemo(() => new Date(), []);
@@ -284,7 +310,7 @@ export function RequestsCenterView({
               <button
                 type="button"
                 onClick={() => onNavigate('form-01')}
-                className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
               >
                 <FilePlus2 className="w-3.5 h-3.5 text-[#36B5FF]" />
                 <span>เพิ่มคำร้องอุปกรณ์ (01)</span>
@@ -292,7 +318,7 @@ export function RequestsCenterView({
               <button
                 type="button"
                 onClick={() => onNavigate('form-02')}
-                className="px-4 py-2 text-xs font-semibold bg-white hover:bg-[#F1FAFF] text-[#131540] border border-slate-200 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-2xs"
+                className="px-4 py-2 text-xs font-semibold bg-white hover:bg-[#F1FAFF] text-[#131540] border border-slate-200 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97]"
               >
                 <Video className="w-3.5 h-3.5 text-[#009EF7]" />
                 <span>เพิ่มคำร้องสตูดิโอ (02)</span>
@@ -306,26 +332,46 @@ export function RequestsCenterView({
               <button
                 type="button"
                 onClick={() => onChangeHeadUnit('media_head')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   headUnit === 'media_head'
-                    ? 'bg-white text-[#0F294A] shadow-sm'
+                    ? 'text-[#0F294A]'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                หัวหน้างานศูนย์พัฒนาสื่อฯ
-                {settings.mediaHeadName ? ` (${settings.mediaHeadName})` : ''}
+                {headUnit === 'media_head' && (
+                  <motion.span
+                    layoutId="reqHeadUnitFilter"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-white shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">
+                  หัวหน้างานศูนย์พัฒนาสื่อฯ
+                  {settings.mediaHeadName ? ` (${settings.mediaHeadName})` : ''}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => onChangeHeadUnit('av_head')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   headUnit === 'av_head'
-                    ? 'bg-white text-[#0F294A] shadow-sm'
+                    ? 'text-[#0F294A]'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                หัวหน้างานโสตทัศนศึกษา
-                {settings.avHeadName ? ` (${settings.avHeadName})` : ''}
+                {headUnit === 'av_head' && (
+                  <motion.span
+                    layoutId="reqHeadUnitFilter"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-white shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">
+                  หัวหน้างานโสตทัศนศึกษา
+                  {settings.avHeadName ? ` (${settings.avHeadName})` : ''}
+                </span>
               </button>
             </div>
           )}
@@ -354,13 +400,21 @@ export function RequestsCenterView({
                 key={val}
                 type="button"
                 onClick={() => setTypeFilter(val)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   typeFilter === val
-                    ? 'bg-white text-[#0F294A] shadow-sm'
+                    ? 'text-[#0F294A] font-semibold'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {label}
+                {typeFilter === val && (
+                  <motion.span
+                    layoutId="reqTypeFilter"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-white shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">{label}</span>
               </button>
             ))}
           </div>
@@ -378,13 +432,21 @@ export function RequestsCenterView({
                 key={val}
                 type="button"
                 onClick={() => setStatusFilter(val)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   statusFilter === val
-                    ? 'bg-white text-[#0F294A] shadow-sm'
+                    ? 'text-[#0F294A] font-semibold'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {label}
+                {statusFilter === val && (
+                  <motion.span
+                    layoutId="reqStatusFilter"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-white shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">{label}</span>
               </button>
             ))}
           </div>
@@ -468,15 +530,21 @@ export function RequestsCenterView({
               (role === 'staff' || (role === 'user' && isOwnRequest)) &&
               hasPreliminaryApproval(req);
 
+            const isCardBusy = Boolean(busyActionKey?.startsWith(`${req.id}:`));
+
             return (
-              <article
+              <motion.article
                 key={req.id}
                 data-testid={`request-card-${req.docNumber}`}
                 data-completed-past={completedOrPast ? 'true' : 'false'}
-                className={`border rounded-2xl shadow-sm overflow-hidden transition-opacity ${
+                initial={{ opacity: 0, y: 8 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.05 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className={`border rounded-2xl shadow-sm overflow-hidden transition-all duration-150 ${
                   completedOrPast
                     ? 'bg-slate-50/80 border-slate-200/70 opacity-60 hover:opacity-95'
-                    : 'bg-white border-slate-100'
+                    : 'bg-white border-slate-100 hover:shadow-md'
                 }`}
               >
                 {/* Header Row */}
@@ -570,16 +638,23 @@ export function RequestsCenterView({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              onDeleteRequest(req.id);
-                              setConfirmDeleteId(null);
-                            }}
-                            className="px-2.5 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg whitespace-nowrap cursor-pointer"
+                            disabled={isCardBusy}
+                            onClick={() =>
+                              void runCardAction(req.id, 'delete', async () => {
+                                await onDeleteRequest(req.id);
+                                setConfirmDeleteId(null);
+                              })
+                            }
+                            className="px-2.5 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                           >
-                            ยืนยันลบ
+                            {busyActionKey === `${req.id}:delete` && (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            )}
+                            <span>ยืนยันลบ</span>
                           </button>
                           <button
                             type="button"
+                            disabled={isCardBusy}
                             onClick={() => setConfirmDeleteId(null)}
                             className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-600 rounded-lg cursor-pointer"
                           >
@@ -589,6 +664,7 @@ export function RequestsCenterView({
                       ) : (
                         <button
                           type="button"
+                          disabled={isCardBusy}
                           onClick={() => setConfirmDeleteId(req.id)}
                           aria-label={`ลบคำร้อง ${req.docNumber}`}
                           className="px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-red-200 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
@@ -612,7 +688,7 @@ export function RequestsCenterView({
                       type="button"
                       onClick={() => onPrintRequest(req)}
                       aria-label={`พิมพ์เอกสาร PDF ${req.docNumber}`}
-                      className="px-3 py-1.5 text-xs font-medium text-[#0F294A] bg-white hover:bg-slate-50 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-medium text-[#0F294A] bg-white hover:bg-slate-50 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97]"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       <span>PDF</span>
@@ -895,34 +971,51 @@ export function RequestsCenterView({
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
-                        disabled={Boolean(studioConflictOnReview)}
+                        disabled={Boolean(studioConflictOnReview) || isCardBusy}
                         onClick={() => {
                           clearCardError(req.id);
-                          onStaffForward(
-                            req.id,
-                            req.type === 'studio' ? 'media_head' : selectedRouteUnit,
-                            currentNote.trim() || 'ตรวจสอบความถูกต้องและพร้อมใช้งานแล้ว'
+                          void runCardAction(req.id, 'staff-forward', () =>
+                            onStaffForward(
+                              req.id,
+                              req.type === 'studio' ? 'media_head' : selectedRouteUnit,
+                              currentNote.trim() || 'ตรวจสอบความถูกต้องและพร้อมใช้งานแล้ว'
+                            )
                           );
                         }}
-                        className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:bg-slate-300 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                        className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:bg-slate-300 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
                       >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>ส่งต่อเพื่ออนุมัติ</span>
+                        {busyActionKey === `${req.id}:staff-forward` ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {busyActionKey === `${req.id}:staff-forward`
+                            ? 'กำลังส่งต่อ...'
+                            : 'ส่งต่อเพื่ออนุมัติ'}
+                        </span>
                       </button>
 
                       <button
                         type="button"
+                        disabled={isCardBusy}
                         onClick={() => {
                           if (!currentNote.trim()) {
                             setCardError(req.id, 'กรุณาระบุเหตุผลในช่องหมายเหตุก่อนกดไม่อนุญาต');
                             return;
                           }
                           clearCardError(req.id);
-                          onStaffReject(req.id, currentNote.trim());
+                          void runCardAction(req.id, 'staff-reject', () =>
+                            onStaffReject(req.id, currentNote.trim())
+                          );
                         }}
-                        className="px-4 py-2 text-xs font-medium bg-white hover:bg-red-50 text-red-700 border border-red-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                        className="px-4 py-2 text-xs font-medium bg-white hover:bg-red-50 disabled:opacity-60 text-red-700 border border-red-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97]"
                       >
-                        <XCircle className="w-3.5 h-3.5" />
+                        {busyActionKey === `${req.id}:staff-reject` ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <XCircle className="w-3.5 h-3.5" />
+                        )}
                         <span>ไม่อนุญาต</span>
                       </button>
                     </div>
@@ -982,16 +1075,24 @@ export function RequestsCenterView({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={Boolean(studioConflictOnReview)}
+                        disabled={Boolean(studioConflictOnReview) || isCardBusy}
                         onClick={() => {
                           clearCardError(req.id);
-                          onHeadApprove(req.id, currentNote.trim() || 'อนุญาตตามคำร้อง');
+                          void runCardAction(req.id, 'head-approve', () =>
+                            onHeadApprove(req.id, currentNote.trim() || 'อนุญาตตามคำร้อง')
+                          );
                         }}
-                        className="px-4 py-2 text-xs font-medium bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                        className="px-4 py-2 text-xs font-medium bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {busyActionKey === `${req.id}:head-approve` ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
                         <span>
-                          {req.type === 'equipment'
+                          {busyActionKey === `${req.id}:head-approve`
+                            ? 'กำลังบันทึกอนุมัติ...'
+                            : req.type === 'equipment'
                             ? 'อนุญาต (ตัดสต็อกอุปกรณ์อัตโนมัติ)'
                             : 'อนุญาต (แสดงบนปฏิทินห้องสตูดิโอ)'}
                         </span>
@@ -999,17 +1100,24 @@ export function RequestsCenterView({
 
                       <button
                         type="button"
+                        disabled={isCardBusy}
                         onClick={() => {
                           if (!currentNote.trim()) {
                             setCardError(req.id, 'กรุณาระบุเหตุผลในช่องความเห็นก่อนกดไม่อนุญาต');
                             return;
                           }
                           clearCardError(req.id);
-                          onHeadReject(req.id, currentNote.trim());
+                          void runCardAction(req.id, 'head-reject', () =>
+                            onHeadReject(req.id, currentNote.trim())
+                          );
                         }}
-                        className="px-4 py-2 text-xs font-medium bg-white hover:bg-red-50 text-red-700 border border-red-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                        className="px-4 py-2 text-xs font-medium bg-white hover:bg-red-50 disabled:opacity-60 text-red-700 border border-red-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97]"
                       >
-                        <XCircle className="w-3.5 h-3.5" />
+                        {busyActionKey === `${req.id}:head-reject` ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <XCircle className="w-3.5 h-3.5" />
+                        )}
                         <span>ไม่อนุญาต</span>
                       </button>
                     </div>
@@ -1023,11 +1131,22 @@ export function RequestsCenterView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => onInitiateReturn(req.id)}
-                      className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+                      disabled={isCardBusy}
+                      onClick={() =>
+                        void runCardAction(req.id, 'initiate-return', () => onInitiateReturn(req.id))
+                      }
+                      className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] disabled:opacity-60 text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>แจ้งส่งคืนอุปกรณ์</span>
+                      {busyActionKey === `${req.id}:initiate-return` ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {busyActionKey === `${req.id}:initiate-return`
+                          ? 'กำลังแจ้งส่งคืน...'
+                          : 'แจ้งส่งคืนอุปกรณ์'}
+                      </span>
                     </button>
                   </div>
                 )}
@@ -1081,6 +1200,7 @@ export function RequestsCenterView({
                     </div>
                     <button
                       type="button"
+                      disabled={isCardBusy}
                       onClick={() => {
                         if (selectedReturnCond === 'incomplete' && !currentNote.trim()) {
                           setCardError(
@@ -1090,16 +1210,26 @@ export function RequestsCenterView({
                           return;
                         }
                         clearCardError(req.id);
-                        onStaffInspectReturn(
-                          req.id,
-                          selectedReturnCond,
-                          currentNote.trim() || 'ตรวจรับอุปกรณ์ครบถ้วนเรียบร้อย'
+                        void runCardAction(req.id, 'staff-inspect', () =>
+                          onStaffInspectReturn(
+                            req.id,
+                            selectedReturnCond,
+                            currentNote.trim() || 'ตรวจรับอุปกรณ์ครบถ้วนเรียบร้อย'
+                          )
                         );
                       }}
-                      className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
                     >
-                      <ClipboardCheck className="w-3.5 h-3.5" />
-                      <span>บันทึกการตรวจรับคืนและส่งต่อหัวหน้างานฯ</span>
+                      {busyActionKey === `${req.id}:staff-inspect` ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ClipboardCheck className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {busyActionKey === `${req.id}:staff-inspect`
+                          ? 'กำลังบันทึกผลตรวจรับ...'
+                          : 'บันทึกการตรวจรับคืนและส่งต่อหัวหน้างานฯ'}
+                      </span>
                     </button>
                   </div>
                 )}
@@ -1117,16 +1247,29 @@ export function RequestsCenterView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => onHeadAcknowledgeReturn(req.id)}
-                      className="px-4 py-2 text-xs font-medium bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer"
+                      disabled={isCardBusy}
+                      onClick={() =>
+                        void runCardAction(req.id, 'head-ack-return', () =>
+                          onHeadAcknowledgeReturn(req.id)
+                        )
+                      }
+                      className="px-4 py-2 text-xs font-medium bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>ลงนามรับทราบการคืน</span>
+                      {busyActionKey === `${req.id}:head-ack-return` ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {busyActionKey === `${req.id}:head-ack-return`
+                          ? 'กำลังบันทึกรับทราบ...'
+                          : 'ลงนามรับทราบการคืน'}
+                      </span>
                     </button>
                   </div>
                 )}
                 </div>
-              </article>
+              </motion.article>
             );
           })}
 

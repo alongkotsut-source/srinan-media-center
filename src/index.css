@@ -41,15 +41,15 @@
 button:not(:disabled) {
   transition:
     transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms ease;
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    opacity 150ms ease-out;
 }
 
 button:not(:disabled):active {
-  transform: scale(0.975);
+  transform: scale(0.97);
 }
 
 @keyframes fadeSlideUp {
@@ -75,7 +75,7 @@ button:not(:disabled):active {
 @keyframes modalPopIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.97);
+    transform: translateY(8px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -86,7 +86,7 @@ button:not(:disabled):active {
 @keyframes toastSlideIn {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.98);
+    transform: translateY(12px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -110,7 +110,7 @@ button:not(:disabled):active {
 }
 
 .animate-view-enter {
-  animation: fadeSlideUp 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fadeSlideUp 200ms ease-out both;
 }
 
 .animate-modal-backdrop {
@@ -118,11 +118,11 @@ button:not(:disabled):active {
 }
 
 .animate-modal-pop {
-  animation: modalPopIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalPopIn 200ms ease-out both;
 }
 
 .animate-toast-in {
-  animation: toastSlideIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: toastSlideIn 200ms ease-out both;
 }
 
 .animate-top-progress {
@@ -130,6 +130,9 @@ button:not(:disabled):active {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   button:not(:disabled):active {
     transform: none;
   }
@@ -149,6 +152,13 @@ button:not(:disabled):active {
     margin: 10mm 12mm;
   }
 
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
   html,
   body {
     background: #ffffff !important;
@@ -162,6 +172,14 @@ button:not(:disabled):active {
 
   .no-print {
     display: none !important;
+  }
+
+  .print-only-root,
+  .print-only-root * {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
   }
 
   .print-only-root {

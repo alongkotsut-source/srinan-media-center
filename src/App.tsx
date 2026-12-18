@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   BarChart3,
@@ -31,6 +32,7 @@ import {
 } from './firebase';
 import {
   addEquipmentToFirestore,
+  checkPublicBrandingReadable,
   createRequestInFirestore,
   deleteEquipmentFromFirestore,
   deleteRequestWithStockRestore,
@@ -40,9 +42,11 @@ import {
   FIRESTORE_PATHS,
   isAllowedEmail,
   isPermissionError,
+  loadCachedPublicBranding,
   normalizeEmailKey,
   replaceRequestWithStockSync,
   resolveUserAccessFromDoc,
+  saveCachedPublicBranding,
   saveSystemSettingsToFirestore,
   saveUserRequesterInfoInFirestore,
   subscribeAllUsers,
@@ -225,8 +229,9 @@ export default function App() {
 
   // Public pre-login branding (school logo & custom Landing Page hero image)
   const [publicBranding, setPublicBranding] = useState<Partial<PublicBrandingSettings> | null>(
-    null
+    () => loadCachedPublicBranding()
   );
+  const [checkingPublicAccess, setCheckingPublicAccess] = useState(false);
 
   // Firestore real-time collections state (zero localStorage / zero mock data)
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
@@ -267,16 +272,21 @@ export default function App() {
     }, 240);
   }, []);
 
-  // 1. Validate Firestore connection & subscribe to public landing branding on startup
+  // 1. Validate Firestore connection & subscribe to public landing branding
   useEffect(() => {
     void testConnection();
+  }, []);
+
+  useEffect(() => {
     const unsubPublic = subscribePublicBranding((branding) => {
-      setPublicBranding(branding);
+      if (branding) {
+        setPublicBranding(branding);
+      }
     });
     return () => {
       unsubPublic();
     };
-  }, []);
+  }, [firebaseUser?.uid]);
 
   // 2. Listen to Firebase Authentication state — STRICT domain check FIRST
   useEffect(() => {
@@ -450,7 +460,11 @@ export default function App() {
 
     const unsubSettings = subscribeSystemSettings(
       (docData) => {
-        setSettings(mergeSystemSettings(docData));
+        const merged = mergeSystemSettings(docData);
+        setSettings(merged);
+        const extracted = extractPublicBranding(merged);
+        setPublicBranding(extracted);
+        saveCachedPublicBranding(extracted);
         setSettingsLoadedFromServer(true);
         loadedSettings = true;
         markLoaded();
@@ -551,41 +565,37 @@ export default function App() {
     }
   }, [finalAccess.headDepartment]);
 
-  // Auto-sync `settings/system` -> `settings/public` when Admin logs in so pre-login logo & hero stay fresh
+  const verifyPublicLandingAccess = useCallback(async (targetSettings: SystemSettings) => {
+    setCheckingPublicAccess(true);
+    try {
+      const writeRes = await syncPublicBrandingToFirestore(targetSettings);
+      if (!writeRes.ok) {
+        setPublicSyncWarning(
+          'ไม่สามารถบันทึกข้อมูลสาธารณะไปยัง settings/public ได้ กรุณาเพิ่มกฎใน Firebase Console > Firestore Database > Rules เพื่อให้หน้าแรกก่อนเข้าสู่ระบบแสดงโลโก้และรูปภาพที่ตั้งค่าไว้'
+        );
+        return false;
+      }
+
+      const readStatus = await checkPublicBrandingReadable();
+      if (readStatus === 'permission_denied') {
+        setPublicSyncWarning(
+          'บันทึกโลโก้ลงฐานข้อมูลแล้ว แต่ Firestore Security Rules บน Firebase Console ยังไม่อนุญาตให้หน้าแรกก่อนเข้าสู่ระบบอ่านเอกสาร settings/public (Error 403) จึงทำให้ผู้ที่ยังไม่ล็อกอินเห็นตราสัญลักษณ์เริ่มต้น กรุณาเพิ่มกฎด้านล่างลงใน Firebase Console > Firestore Database > Rules แล้วกด Publish'
+        );
+        return false;
+      }
+
+      setPublicSyncWarning('');
+      return true;
+    } finally {
+      setCheckingPublicAccess(false);
+    }
+  }, []);
+
+  // Auto-sync `settings/system` -> `settings/public` & verify unauthenticated read when Admin logs in
   useEffect(() => {
     if (!isAuthenticated || actualRole !== 'admin' || !settingsLoadedFromServer) return;
-    const desired = extractPublicBranding(settings);
-    const inSync =
-      publicBranding !== null &&
-      (publicBranding.schoolName || '') === desired.schoolName &&
-      (publicBranding.centerName || '') === desired.centerName &&
-      (publicBranding.logoDataUrl || '') === desired.logoDataUrl &&
-      (publicBranding.landingHeroImageUrl || '') === desired.landingHeroImageUrl &&
-      (publicBranding.activeAcademicYear || '') === desired.activeAcademicYear &&
-      (publicBranding.workingHoursStart || '') === desired.workingHoursStart &&
-      (publicBranding.workingHoursEnd || '') === desired.workingHoursEnd;
-
-    if (inSync) {
-      setPublicSyncWarning('');
-      return;
-    }
-
-    let cancelled = false;
-    void syncPublicBrandingToFirestore(settings).then((res) => {
-      if (cancelled) return;
-      if (res.ok) {
-        setPublicBranding(desired);
-        setPublicSyncWarning('');
-      } else {
-        setPublicSyncWarning(
-          'กรุณาตรวจสอบ Firestore Security Rules ให้มีสิทธิ์ allow read: if true; allow write: if isAdmin(); สำหรับ /settings/public เพื่อให้โลโก้และรูปภาพหน้าแรกแสดงผลก่อนเข้าสู่ระบบ'
-        );
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthenticated, actualRole, settingsLoadedFromServer, settings, publicBranding]);
+    void verifyPublicLandingAccess(settings);
+  }, [isAuthenticated, actualRole, settingsLoadedFromServer, settings, verifyPublicLandingAccess]);
 
   // Merge public pre-login branding into landingSettings so custom Hero Image & Logo show before sign-in
   const landingSettings: SystemSettings = useMemo(() => {
@@ -594,8 +604,14 @@ export default function App() {
       ...settings,
       schoolName: publicBranding.schoolName || settings.schoolName,
       centerName: publicBranding.centerName || settings.centerName,
-      logoDataUrl: publicBranding.logoDataUrl || settings.logoDataUrl,
-      landingHeroImageUrl: publicBranding.landingHeroImageUrl || settings.landingHeroImageUrl,
+      logoDataUrl:
+        publicBranding.logoDataUrl !== undefined
+          ? publicBranding.logoDataUrl
+          : settings.logoDataUrl,
+      landingHeroImageUrl:
+        publicBranding.landingHeroImageUrl !== undefined
+          ? publicBranding.landingHeroImageUrl
+          : settings.landingHeroImageUrl,
       activeAcademicYear: publicBranding.activeAcademicYear || settings.activeAcademicYear,
       workingHoursStart: publicBranding.workingHoursStart || settings.workingHoursStart,
       workingHoursEnd: publicBranding.workingHoursEnd || settings.workingHoursEnd,
@@ -1104,10 +1120,21 @@ export default function App() {
     try {
       const result = await saveSystemSettingsToFirestore(next);
       setSettings(next);
+      const extracted = extractPublicBranding(next);
+      setPublicBranding(extracted);
+      saveCachedPublicBranding(extracted);
+
       if (result.publicSynced) {
-        setPublicBranding(extractPublicBranding(next));
-        setPublicSyncWarning('');
-        showToast('บันทึกการตั้งค่าระบบลง Cloud Firestore เรียบร้อยแล้ว');
+        const readStatus = await checkPublicBrandingReadable();
+        if (readStatus === 'permission_denied') {
+          const warningMsg =
+            'บันทึกโลโก้ลงฐานข้อมูลแล้ว แต่ Firestore Rules บน Firebase Console ยังปิดสิทธิ์อ่าน settings/public ก่อนล็อกอิน กรุณาคัดลอกกฎในหัวข้อ 2 ไปวางใน Firebase Console';
+          setPublicSyncWarning(warningMsg);
+          showToast(warningMsg, true);
+        } else {
+          setPublicSyncWarning('');
+          showToast('บันทึกการตั้งค่าระบบลง Cloud Firestore เรียบร้อยแล้ว');
+        }
       } else {
         const warningMsg =
           'บันทึกการตั้งค่าระบบแล้ว แต่ไม่สามารถซิงก์ไปยัง settings/public ได้ กรุณาอัปเดต Firestore Rules เพื่อเปิด allow read: if true; allow write: if isAdmin(); สำหรับ /settings/public';
@@ -1247,45 +1274,55 @@ export default function App() {
           onGoogleSignIn={handleGoogleSignIn}
         />
 
-        {toast && (
-          <div
-            role="status"
-            className={`no-print fixed bottom-5 right-5 z-40 max-w-md px-4 py-3 rounded-2xl text-white text-sm shadow-lg border border-white/10 flex items-center justify-between gap-3 animate-toast-in ${
-              toast.isError ? 'bg-[#B91C1C]' : 'bg-[#131540]'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              {toast.isError ? (
-                <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-[#009EF7] shrink-0" />
-              )}
-              <span>{toast.message}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              aria-label="ปิดข้อความแจ้งเตือน"
-              className="text-slate-300 hover:text-white cursor-pointer"
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast.message}
+              role="status"
+              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className={`no-print fixed bottom-5 right-5 z-40 max-w-md px-4 py-3 rounded-2xl text-white text-sm shadow-lg border border-white/10 flex items-center justify-between gap-3 ${
+                toast.isError ? 'bg-[#B91C1C]' : 'bg-[#131540]'
+              }`}
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+              <span className="flex items-center gap-2">
+                {toast.isError ? (
+                  <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-[#009EF7] shrink-0" />
+                )}
+                <span>{toast.message}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="ปิดข้อความแจ้งเตือน"
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {showLoginModal && (
-          <LoginView
-            schoolName={landingSettings.schoolName}
-            centerName={landingSettings.centerName}
-            logoUrl={landingSettings.logoDataUrl}
-            isSigningIn={isSigningIn}
-            errorMessage={authError}
-            rememberMe={rememberMe}
-            onToggleRememberMe={handleToggleRememberMe}
-            onGoogleSignIn={handleGoogleSignIn}
-            onClose={() => setShowLoginModal(false)}
-          />
-        )}
+        <AnimatePresence>
+          {showLoginModal && (
+            <LoginView
+              key="prelogin-modal"
+              schoolName={landingSettings.schoolName}
+              centerName={landingSettings.centerName}
+              logoUrl={landingSettings.logoDataUrl}
+              isSigningIn={isSigningIn}
+              errorMessage={authError}
+              rememberMe={rememberMe}
+              onToggleRememberMe={handleToggleRememberMe}
+              onGoogleSignIn={handleGoogleSignIn}
+              onClose={() => setShowLoginModal(false)}
+            />
+          )}
+        </AnimatePresence>
       </>
     );
   }
@@ -1383,15 +1420,23 @@ export default function App() {
                   title={displayLabel}
                   aria-label={displayLabel}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`relative w-11 h-11 rounded-xl flex items-center justify-center cursor-pointer ${
+                  className={`group relative w-11 h-11 rounded-xl flex items-center justify-center cursor-pointer transition-colors duration-150 ${
                     isActive
-                      ? 'bg-[#009EF7] text-white shadow-sm'
+                      ? 'text-white'
                       : 'text-[#7E8299] hover:text-white hover:bg-white/[0.08]'
                   }`}
                 >
-                  <Icon className="w-5 h-5 shrink-0" />
+                  {isActive && (
+                    <motion.span
+                      layoutId="activeNav"
+                      transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-xl bg-[#009EF7] shadow-sm"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-5 h-5 shrink-0 transition-transform duration-150 group-hover:scale-105" />
                   {item.tab === 'requests' && pendingActionCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F1416C] text-white text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#1E1E2D]">
+                    <span className="absolute -top-1 -right-1 z-20 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F1416C] text-white text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#1E1E2D]">
                       {pendingActionCount}
                     </span>
                   )}
@@ -1406,7 +1451,7 @@ export default function App() {
               onClick={() => setShowSignatureModal(true)}
               title="จัดการลายเซ็นพิมพ์เอกสาร"
               aria-label="จัดการลายเซ็นพิมพ์เอกสาร"
-              className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer ${
+              className={`w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer transition-colors duration-150 ${
                 userProfile?.signatureDataUrl
                   ? 'text-[#009EF7] bg-white/[0.08] hover:bg-white/[0.14]'
                   : 'text-[#7E8299] hover:text-white hover:bg-white/[0.08]'
@@ -1421,7 +1466,7 @@ export default function App() {
               data-testid="toggle-secondary-sidebar"
               title={secondarySidebarOpen ? 'ย่อแถบเมนูย่อย' : 'ขยายแถบเมนูย่อย'}
               aria-label={secondarySidebarOpen ? 'ย่อแถบเมนูย่อย' : 'ขยายแถบเมนูย่อย'}
-              className="w-10 h-10 rounded-xl text-[#7E8299] hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+              className="w-10 h-10 rounded-xl text-[#7E8299] hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer transition-colors duration-150"
             >
               {secondarySidebarOpen ? (
                 <PanelLeftClose className="w-5 h-5" />
@@ -1435,7 +1480,7 @@ export default function App() {
               onClick={handleLogout}
               title="ออกจากระบบ"
               aria-label="ออกจากระบบ"
-              className="w-10 h-10 rounded-xl text-[#7E8299] hover:text-[#F1416C] hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+              className="w-10 h-10 rounded-xl text-[#7E8299] hover:text-[#F1416C] hover:bg-white/[0.08] flex items-center justify-center cursor-pointer transition-colors duration-150"
             >
               <LogOut className="w-5 h-5" />
             </button>
@@ -1443,183 +1488,222 @@ export default function App() {
         </aside>
 
         {/* 2. Secondary Clean White Sidebar Panel */}
-        {secondarySidebarOpen && (
-          <aside
-            data-testid="secondary-sidebar"
-            className="w-[228px] bg-white border-r border-slate-200/80 flex flex-col shrink-0"
-          >
-            <div className="px-5 py-5 border-b border-slate-100">
-              <div className="font-display text-sm font-bold text-[#131540] leading-snug truncate">
-                {settings.schoolName}
-              </div>
-              <div className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
-                ศูนย์พัฒนาสื่อ นวัตกรรมฯ
-              </div>
-            </div>
-
-            <nav aria-label="เมนูหลัก" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-              <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-slate-400">
-                เมนูการใช้งาน
-              </div>
-              {visibleNavItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.tab;
-                const displayLabel = item.shortRoleLabel?.[role] || item.label;
-                return (
-                  <button
-                    key={item.tab}
-                    type="button"
-                    onClick={() => handleNavigate(item.tab)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between gap-2 cursor-pointer ${
-                      isActive
-                        ? 'bg-[#F1FAFF] text-[#131540] font-semibold'
-                        : 'text-slate-600 hover:bg-[#F5F8FA] hover:text-[#131540]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-[#009EF7]' : 'text-slate-400'
-                        }`}
-                      />
-                      <span className="truncate">{displayLabel}</span>
-                    </span>
-                    {item.tab === 'requests' && pendingActionCount > 0 && (
-                      <span className="text-xs font-bold tabular-nums text-[#F1416C] shrink-0">
-                        {pendingActionCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="p-4 border-t border-slate-100 space-y-2.5 bg-[#FAFCFE]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {firebaseUser?.photoURL ? (
-                  <img
-                    src={firebaseUser.photoURL}
-                    alt={currentUser.name}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-xl object-cover shrink-0 border border-slate-200"
-                  />
-                ) : (
-                  <div className="w-9 h-9 rounded-xl bg-[#131540] text-white font-display text-sm font-bold flex items-center justify-center shrink-0">
-                    {userInitial}
+        <AnimatePresence initial={false}>
+          {secondarySidebarOpen && (
+            <motion.aside
+              key="secondary-sidebar"
+              data-testid="secondary-sidebar"
+              initial={{ width: 0, opacity: 0 }}
+              animate={{ width: 228, opacity: 1 }}
+              exit={{ width: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+              className="bg-white border-r border-slate-200/80 flex flex-col shrink-0 overflow-hidden"
+            >
+              <div className="w-[228px] flex flex-col h-full">
+                <div className="px-5 py-5 border-b border-slate-100">
+                  <div className="font-display text-sm font-bold text-[#131540] leading-snug truncate">
+                    {settings.schoolName}
                   </div>
-                )}
-                <div className="min-w-0 text-xs">
-                  <div className="font-semibold text-[#131540] truncate">{currentUser.name}</div>
-                  <div className="text-slate-500 truncate">{currentUser.email}</div>
+                  <div className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
+                    ศูนย์พัฒนาสื่อ นวัตกรรมฯ
+                  </div>
+                </div>
+
+                <nav aria-label="เมนูหลัก" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+                  <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-slate-400">
+                    เมนูการใช้งาน
+                  </div>
+                  {visibleNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.tab;
+                    const displayLabel = item.shortRoleLabel?.[role] || item.label;
+                    return (
+                      <button
+                        key={item.tab}
+                        type="button"
+                        onClick={() => handleNavigate(item.tab)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`group relative w-full px-3 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors duration-150 ${
+                          isActive
+                            ? 'text-[#131540] font-semibold'
+                            : 'text-slate-600 hover:bg-[#F5F8FA] hover:text-[#131540]'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="activeNavSecondary"
+                            transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-xl bg-[#F1FAFF]"
+                          />
+                        )}
+                        <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            className={`w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 ${
+                              isActive ? 'text-[#009EF7]' : 'text-slate-400 group-hover:text-[#009EF7]'
+                            }`}
+                          />
+                          <span className="truncate">{displayLabel}</span>
+                        </span>
+                        {item.tab === 'requests' && pendingActionCount > 0 && (
+                          <span className="relative z-10 text-xs font-bold tabular-nums text-[#F1416C] shrink-0">
+                            {pendingActionCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                <div className="p-4 border-t border-slate-100 space-y-2.5 bg-[#FAFCFE]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {firebaseUser?.photoURL ? (
+                      <img
+                        src={firebaseUser.photoURL}
+                        alt={currentUser.name}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-xl object-cover shrink-0 border border-slate-200"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-xl bg-[#131540] text-white font-display text-sm font-bold flex items-center justify-center shrink-0">
+                        {userInitial}
+                      </div>
+                    )}
+                    <div className="min-w-0 text-xs">
+                      <div className="font-semibold text-[#131540] truncate">{currentUser.name}</div>
+                      <div className="text-slate-500 truncate">{currentUser.email}</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSignatureModal(true)}
+                    data-testid="sidebar-signature-button"
+                    className="w-full px-3 py-2 text-xs font-medium text-[#131540] bg-white hover:bg-[#F1FAFF] border border-slate-200/80 rounded-xl flex items-center justify-between gap-2 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <PenTool className="w-3.5 h-3.5 text-[#009EF7] shrink-0" />
+                      <span className="truncate">ลายเซ็นพิมพ์เอกสาร</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold shrink-0 ${
+                        userProfile?.signatureDataUrl ? 'text-emerald-600' : 'text-slate-400'
+                      }`}
+                    >
+                      {userProfile?.signatureDataUrl ? 'ตั้งค่าแล้ว' : 'ยังไม่ตั้งค่า'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-full px-3 py-2 text-xs font-medium text-slate-600 hover:text-[#F1416C] bg-white hover:bg-rose-50 border border-slate-200/80 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>ออกจากระบบ</span>
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowSignatureModal(true)}
-                data-testid="sidebar-signature-button"
-                className="w-full px-3 py-2 text-xs font-medium text-[#131540] bg-white hover:bg-[#F1FAFF] border border-slate-200/80 rounded-xl flex items-center justify-between gap-2 cursor-pointer"
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <PenTool className="w-3.5 h-3.5 text-[#009EF7] shrink-0" />
-                  <span className="truncate">ลายเซ็นพิมพ์เอกสาร</span>
-                </span>
-                <span
-                  className={`text-[10px] font-semibold shrink-0 ${
-                    userProfile?.signatureDataUrl ? 'text-emerald-600' : 'text-slate-400'
-                  }`}
-                >
-                  {userProfile?.signatureDataUrl ? 'ตั้งค่าแล้ว' : 'ยังไม่ตั้งค่า'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="w-full px-3 py-2 text-xs font-medium text-slate-600 hover:text-[#F1416C] bg-white hover:bg-rose-50 border border-slate-200/80 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>ออกจากระบบ</span>
-              </button>
-            </div>
-          </aside>
-        )}
+            </motion.aside>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Mobile Drawer Sidebar */}
-      {mobileMenuOpen && (
-        <div className="no-print fixed inset-0 z-40 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-[#151521]/60 backdrop-blur-[1px]"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative w-72 max-w-[85vw] bg-[#1E1E2D] text-white flex flex-col h-full z-10 shadow-xl">
-            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <SchoolCrest className="w-8 h-8 shrink-0" logoUrl={settings.logoDataUrl} />
-                <span className="font-display text-sm font-bold truncate">
-                  {settings.schoolName}
-                </span>
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="no-print fixed inset-0 z-40 lg:hidden flex">
+            <motion.div
+              key="mobile-drawer-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="fixed inset-0 bg-[#151521]/60 backdrop-blur-[1px]"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-hidden="true"
+            />
+            <motion.aside
+              key="mobile-drawer-panel"
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              className="relative w-72 max-w-[85vw] bg-[#1E1E2D] text-white flex flex-col h-full z-10 shadow-xl"
+            >
+              <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <SchoolCrest className="w-8 h-8 shrink-0" logoUrl={settings.logoDataUrl} />
+                  <span className="font-display text-sm font-bold truncate">
+                    {settings.schoolName}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="ปิดเมนูนำทาง"
+                  className="p-1.5 text-slate-300 hover:bg-white/10 rounded-xl cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="ปิดเมนูนำทาง"
-                className="p-1.5 text-slate-300 hover:bg-white/10 rounded-xl cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <nav aria-label="เมนูหลักมือถือ" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-              {visibleNavItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.tab;
-                const displayLabel = item.shortRoleLabel?.[role] || item.label;
-                return (
-                  <button
-                    key={item.tab}
-                    type="button"
-                    onClick={() => handleNavigate(item.tab)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between gap-2 cursor-pointer ${
-                      isActive
-                        ? 'bg-[#009EF7] text-white shadow-xs'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{displayLabel}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
+              <nav aria-label="เมนูหลักมือถือ" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+                {visibleNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.tab;
+                  const displayLabel = item.shortRoleLabel?.[role] || item.label;
+                  return (
+                    <button
+                      key={item.tab}
+                      type="button"
+                      onClick={() => handleNavigate(item.tab)}
+                      className={`relative w-full px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors duration-150 ${
+                        isActive
+                          ? 'text-white'
+                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="activeNavMobile"
+                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-xl bg-[#009EF7] shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10 flex items-center gap-3 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{displayLabel}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
 
-            <div className="p-4 border-t border-white/10 space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setShowSignatureModal(true);
-                }}
-                className="w-full px-3 py-2 text-xs font-medium text-sky-200 bg-white/[0.06] hover:bg-white/10 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <PenTool className="w-3.5 h-3.5" />
-                <span>ลายเซ็นสำหรับพิมพ์เอกสาร</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="w-full px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>ออกจากระบบ</span>
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
+              <div className="p-4 border-t border-white/10 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setShowSignatureModal(true);
+                  }}
+                  className="w-full px-3 py-2 text-xs font-medium text-sky-200 bg-white/[0.06] hover:bg-white/10 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <PenTool className="w-3.5 h-3.5" />
+                  <span>ลายเซ็นสำหรับพิมพ์เอกสาร</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>ออกจากระบบ</span>
+                </button>
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Main Content Area (#F5F8FA canvas) */}
       <div className="no-print flex-1 flex flex-col min-w-0">
@@ -1716,7 +1800,7 @@ export default function App() {
               type="button"
               onClick={() => setShowSignatureModal(true)}
               data-testid="topbar-signature-button"
-              className="px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#131540] bg-[#F5F8FA] hover:bg-[#F1FAFF] border border-slate-200/80 transition-colors"
+              className="px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#131540] bg-[#F5F8FA] hover:bg-[#F1FAFF] border border-slate-200/80 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
             >
               <PenTool className="w-3.5 h-3.5 text-[#009EF7]" />
               <span className="hidden sm:inline">ลายเซ็น</span>
@@ -1726,7 +1810,7 @@ export default function App() {
               type="button"
               onClick={handleLogout}
               data-testid="topbar-logout-button"
-              className="px-2.5 sm:px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 shadow-2xs transition-colors"
+              className="px-2.5 sm:px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 shadow-2xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>ออกจากระบบ</span>
@@ -1735,31 +1819,38 @@ export default function App() {
         </header>
 
         {/* Live Action Notification Toast */}
-        {toast && (
-          <div
-            role="status"
-            className={`no-print fixed bottom-5 right-5 z-40 max-w-md px-4 py-3 rounded-2xl text-white text-sm shadow-lg border border-white/10 flex items-center justify-between gap-3 animate-toast-in ${
-              toast.isError ? 'bg-[#B91C1C]' : 'bg-[#131540]'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              {toast.isError ? (
-                <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-[#009EF7] shrink-0" />
-              )}
-              <span>{toast.message}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              aria-label="ปิดข้อความแจ้งเตือน"
-              className="text-slate-300 hover:text-white cursor-pointer"
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast.message}
+              role="status"
+              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className={`no-print fixed bottom-5 right-5 z-40 max-w-md px-4 py-3 rounded-2xl text-white text-sm shadow-lg border border-white/10 flex items-center justify-between gap-3 ${
+                toast.isError ? 'bg-[#B91C1C]' : 'bg-[#131540]'
+              }`}
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+              <span className="flex items-center gap-2">
+                {toast.isError ? (
+                  <AlertTriangle className="w-4 h-4 text-amber-200 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-[#009EF7] shrink-0" />
+                )}
+                <span>{toast.message}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="ปิดข้อความแจ้งเตือน"
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Active Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1380px] w-full mx-auto space-y-5">
@@ -1798,152 +1889,180 @@ export default function App() {
             </div>
           )}
 
-          <div key={`${activeTab}-${selectedAcademicYear}`} className="animate-view-enter">
-            {activeTab === 'dashboard' && (
-              <DashboardView
-                requests={scopedRequests}
-                inventory={inventory}
-                role={role}
-                headUnit={effectiveHeadUnit}
-                currentUserEmail={currentUser.email}
-                isAuthenticated={isAuthenticated}
-                selectedAcademicYear={selectedAcademicYear}
-                onNavigate={handleNavigate}
-                onPrintRequest={setPrintTarget}
-              />
-            )}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${activeTab}-${selectedAcademicYear}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            >
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  requests={scopedRequests}
+                  inventory={inventory}
+                  role={role}
+                  headUnit={effectiveHeadUnit}
+                  currentUserEmail={currentUser.email}
+                  isAuthenticated={isAuthenticated}
+                  selectedAcademicYear={selectedAcademicYear}
+                  onNavigate={handleNavigate}
+                  onPrintRequest={setPrintTarget}
+                />
+              )}
 
-            {activeTab === 'form-01' && (
-              <EquipmentFormView
-                currentUser={currentUser}
-                inventory={inventory}
-                settings={settings}
-                savedRequesterInfo={savedRequesterInfo}
-                onSubmit={handleSubmitEquipmentRequest}
-              />
-            )}
+              {activeTab === 'form-01' && (
+                <EquipmentFormView
+                  currentUser={currentUser}
+                  inventory={inventory}
+                  settings={settings}
+                  savedRequesterInfo={savedRequesterInfo}
+                  onSubmit={handleSubmitEquipmentRequest}
+                />
+              )}
 
-            {activeTab === 'form-02' && (
-              <StudioFormView
-                currentUser={currentUser}
-                requests={requests}
-                settings={settings}
-                savedRequesterInfo={savedRequesterInfo}
-                prefillDate={prefillStudioDate}
-                onSubmit={handleSubmitStudioRequest}
-              />
-            )}
+              {activeTab === 'form-02' && (
+                <StudioFormView
+                  currentUser={currentUser}
+                  requests={requests}
+                  settings={settings}
+                  savedRequesterInfo={savedRequesterInfo}
+                  prefillDate={prefillStudioDate}
+                  onSubmit={handleSubmitStudioRequest}
+                />
+              )}
 
-            {activeTab === 'requests' && (
-              <RequestsCenterView
-                requests={scopedRequests}
-                role={role}
-                headUnit={effectiveHeadUnit}
-                canSwitchHeadUnit={actualRole === 'admin'}
-                currentUserEmail={currentUser.email}
-                selectedAcademicYear={selectedAcademicYear}
-                settings={settings}
-                onChangeHeadUnit={setHeadUnit}
-                onNavigate={handleNavigate}
-                onEditRequest={setEditTarget}
-                onDeleteRequest={handleDeleteRequest}
-                onStaffForward={handleStaffForward}
-                onStaffReject={handleStaffReject}
-                onHeadApprove={handleHeadApprove}
-                onHeadReject={handleHeadReject}
-                onInitiateReturn={handleInitiateReturn}
-                onStaffInspectReturn={handleStaffInspectReturn}
-                onHeadAcknowledgeReturn={handleHeadAcknowledgeReturn}
-                onPrintRequest={setPrintTarget}
-              />
-            )}
+              {activeTab === 'requests' && (
+                <RequestsCenterView
+                  requests={scopedRequests}
+                  role={role}
+                  headUnit={effectiveHeadUnit}
+                  canSwitchHeadUnit={actualRole === 'admin'}
+                  currentUserEmail={currentUser.email}
+                  selectedAcademicYear={selectedAcademicYear}
+                  settings={settings}
+                  onChangeHeadUnit={setHeadUnit}
+                  onNavigate={handleNavigate}
+                  onEditRequest={setEditTarget}
+                  onDeleteRequest={handleDeleteRequest}
+                  onStaffForward={handleStaffForward}
+                  onStaffReject={handleStaffReject}
+                  onHeadApprove={handleHeadApprove}
+                  onHeadReject={handleHeadReject}
+                  onInitiateReturn={handleInitiateReturn}
+                  onStaffInspectReturn={handleStaffInspectReturn}
+                  onHeadAcknowledgeReturn={handleHeadAcknowledgeReturn}
+                  onPrintRequest={setPrintTarget}
+                />
+              )}
 
-            {activeTab === 'inventory' && (
-              <InventoryView
-                inventory={inventory}
-                requests={requests}
-                onAddEquipment={handleAddEquipment}
-                onUpdateEquipment={handleUpdateEquipment}
-                onDeleteEquipment={handleDeleteEquipment}
-                onPrintRequest={setPrintTarget}
-              />
-            )}
+              {activeTab === 'inventory' && (
+                <InventoryView
+                  inventory={inventory}
+                  requests={requests}
+                  onAddEquipment={handleAddEquipment}
+                  onUpdateEquipment={handleUpdateEquipment}
+                  onDeleteEquipment={handleDeleteEquipment}
+                  onPrintRequest={setPrintTarget}
+                />
+              )}
 
-            {activeTab === 'analytics' && (
-              <AnalyticsView
-                requests={scopedRequests}
-                inventory={inventory}
-                selectedAcademicYear={selectedAcademicYear}
-                onPrintRequest={setPrintTarget}
-              />
-            )}
+              {activeTab === 'analytics' && (
+                <AnalyticsView
+                  requests={scopedRequests}
+                  inventory={inventory}
+                  selectedAcademicYear={selectedAcademicYear}
+                  onPrintRequest={setPrintTarget}
+                />
+              )}
 
-            {activeTab === 'settings' && (
-              <SettingsView
-                settings={settings}
-                currentUserEmail={currentUser.email}
-                usersList={managedUsers}
-                usersLoadError={usersLoadError}
-                publicSyncWarning={publicSyncWarning}
-                onSaveSettings={handleSaveSettings}
-                onUpsertUserRole={handleUpsertUserRole}
-                onDeleteUserRole={handleDeleteUserRole}
-              />
-            )}
-          </div>
+              {activeTab === 'settings' && (
+                <SettingsView
+                  settings={settings}
+                  currentUserEmail={currentUser.email}
+                  usersList={managedUsers}
+                  usersLoadError={usersLoadError}
+                  publicSyncWarning={publicSyncWarning}
+                  checkingPublicAccess={checkingPublicAccess}
+                  onRecheckPublicAccess={() => {
+                    void verifyPublicLandingAccess(settings).then((ok) => {
+                      if (ok) {
+                        showToast('ซิงก์และตรวจสอบสิทธิ์หน้าแรกก่อนเข้าสู่ระบบเรียบร้อยแล้ว');
+                      }
+                    });
+                  }}
+                  onSaveSettings={handleSaveSettings}
+                  onUpsertUserRole={handleUpsertUserRole}
+                  onDeleteUserRole={handleDeleteUserRole}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 
       {/* Firebase Google Sign-In Modal */}
-      {showLoginModal && (
-        <LoginView
-          schoolName={settings.schoolName}
-          centerName={settings.centerName}
-          logoUrl={settings.logoDataUrl}
-          isSigningIn={isSigningIn}
-          errorMessage={authError}
-          rememberMe={rememberMe}
-          onToggleRememberMe={handleToggleRememberMe}
-          onGoogleSignIn={handleGoogleSignIn}
-          onClose={() => setShowLoginModal(false)}
-        />
-      )}
+      <AnimatePresence>
+        {showLoginModal && (
+          <LoginView
+            key="app-login-modal"
+            schoolName={settings.schoolName}
+            centerName={settings.centerName}
+            logoUrl={settings.logoDataUrl}
+            isSigningIn={isSigningIn}
+            errorMessage={authError}
+            rememberMe={rememberMe}
+            onToggleRememberMe={handleToggleRememberMe}
+            onGoogleSignIn={handleGoogleSignIn}
+            onClose={() => setShowLoginModal(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Personal Signature Upload & Sizing Modal (All Accounts) */}
-      {showSignatureModal && (
-        <SignatureModal
-          userName={currentUser.name}
-          userEmail={currentUser.email}
-          initialSignatureUrl={userProfile?.signatureDataUrl}
-          initialSignatureSize={userProfile?.signatureSize}
-          onSave={handleSaveUserSignature}
-          onClose={() => setShowSignatureModal(false)}
-        />
-      )}
+      <AnimatePresence>
+        {showSignatureModal && (
+          <SignatureModal
+            key="app-signature-modal"
+            userName={currentUser.name}
+            userEmail={currentUser.email}
+            initialSignatureUrl={userProfile?.signatureDataUrl}
+            initialSignatureSize={userProfile?.signatureSize}
+            onSave={handleSaveUserSignature}
+            onClose={() => setShowSignatureModal(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Edit Request Modal */}
-      {editTarget && (
-        <EditRequestModal
-          request={editTarget}
-          inventory={inventory}
-          academicYears={settings.academicYears}
-          canChangeStatus={role === 'admin' || role === 'head'}
-          onSave={handleUpdateRequest}
-          onClose={() => setEditTarget(null)}
-        />
-      )}
+      <AnimatePresence>
+        {editTarget && (
+          <EditRequestModal
+            key={`edit-modal-${editTarget.id}`}
+            request={editTarget}
+            inventory={inventory}
+            academicYears={settings.academicYears}
+            canChangeStatus={role === 'admin' || role === 'head'}
+            onSave={handleUpdateRequest}
+            onClose={() => setEditTarget(null)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Official A4 Print-to-PDF Preview Modal */}
-      {printTarget && (
-        <PrintPreviewModal
-          request={printTarget}
-          settings={settings}
-          currentUserEmail={currentUser.email}
-          currentUserSignatureUrl={userProfile?.signatureDataUrl}
-          currentUserSignatureSize={userProfile?.signatureSize}
-          onClose={() => setPrintTarget(null)}
-        />
-      )}
+      <AnimatePresence>
+        {printTarget && (
+          <PrintPreviewModal
+            key={`print-modal-${printTarget.id}`}
+            request={printTarget}
+            settings={settings}
+            currentUserEmail={currentUser.email}
+            currentUserSignatureUrl={userProfile?.signatureDataUrl}
+            currentUserSignatureSize={userProfile?.signatureSize}
+            onClose={() => setPrintTarget(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

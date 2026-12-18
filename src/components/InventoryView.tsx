@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   Boxes,
@@ -213,14 +214,20 @@ export function InventoryView({
               role="tab"
               aria-selected={subTab === 'equipment'}
               onClick={() => setSubTab('equipment')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                subTab === 'equipment'
-                  ? 'bg-[#131540] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
+              className={`relative px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                subTab === 'equipment' ? 'text-white' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Boxes className="w-3.5 h-3.5" />
-              <span>คลังอุปกรณ์ ({inventory.length})</span>
+              {subTab === 'equipment' && (
+                <motion.span
+                  layoutId="inventorySubTab"
+                  transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                  className="absolute inset-0 bg-[#131540] rounded-lg shadow-2xs"
+                  aria-hidden="true"
+                />
+              )}
+              <Boxes className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">คลังอุปกรณ์ ({inventory.length})</span>
             </button>
             <button
               type="button"
@@ -228,28 +235,44 @@ export function InventoryView({
               data-testid="tab-equipment-history"
               aria-selected={subTab === 'equipment-history'}
               onClick={() => setSubTab('equipment-history')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`relative px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                 subTab === 'equipment-history'
-                  ? 'bg-[#009EF7] text-white shadow-2xs'
+                  ? 'text-white'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <History className="w-3.5 h-3.5" />
-              <span>ประวัติการยืมอุปกรณ์ ({allEquipmentHistory.length})</span>
+              {subTab === 'equipment-history' && (
+                <motion.span
+                  layoutId="inventorySubTab"
+                  transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                  className="absolute inset-0 bg-[#009EF7] rounded-lg shadow-2xs"
+                  aria-hidden="true"
+                />
+              )}
+              <History className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">
+                ประวัติการยืมอุปกรณ์ ({allEquipmentHistory.length})
+              </span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={subTab === 'studio'}
               onClick={() => setSubTab('studio')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                subTab === 'studio'
-                  ? 'bg-[#1D63B8] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
+              className={`relative px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                subTab === 'studio' ? 'text-white' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Video className="w-3.5 h-3.5" />
-              <span>ห้องสตูดิโอ ({studioHistory.length})</span>
+              {subTab === 'studio' && (
+                <motion.span
+                  layoutId="inventorySubTab"
+                  transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                  className="absolute inset-0 bg-[#1D63B8] rounded-lg shadow-2xs"
+                  aria-hidden="true"
+                />
+              )}
+              <Video className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">ห้องสตูดิโอ ({studioHistory.length})</span>
             </button>
           </div>
 
@@ -257,7 +280,7 @@ export function InventoryView({
             <button
               type="button"
               onClick={() => setShowAddForm((prev) => !prev)}
-              className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+              className="px-4 py-2 text-xs font-semibold bg-[#131540] hover:bg-[#1E2258] text-white rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] transition-all duration-150 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
             >
               <Plus className="w-4 h-4 text-[#36B5FF]" />
               <span>{showAddForm ? 'ปิดฟอร์ม' : 'เพิ่มอุปกรณ์ใหม่'}</span>
@@ -266,13 +289,26 @@ export function InventoryView({
         </div>
       </div>
 
-      {subTab === 'equipment' ? (
-        <>
-          {showAddForm && (
-            <form
-              onSubmit={handleCreate}
-              className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 space-y-4"
-            >
+      <AnimatePresence mode="wait">
+        {subTab === 'equipment' ? (
+          <motion.div
+            key="equipment"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="space-y-6"
+          >
+            <AnimatePresence initial={false}>
+              {showAddForm && (
+                <motion.form
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18, ease: 'easeOut' }}
+                  onSubmit={handleCreate}
+                  className="bg-white border border-slate-100 rounded-2xl shadow-sm p-6 space-y-4"
+                >
               <h2 className="font-display text-base font-semibold text-[#131540]">
                 เพิ่มรายการอุปกรณ์เข้าคลัง
               </h2>
@@ -358,13 +394,14 @@ export function InventoryView({
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium bg-[#1D63B8] hover:bg-[#164E94] text-white rounded-lg hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer"
                 >
                   บันทึกรายการเข้าคลัง
                 </button>
               </div>
-            </form>
-          )}
+                </motion.form>
+              )}
+            </AnimatePresence>
 
           {/* Filter Row */}
           <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -419,7 +456,7 @@ export function InventoryView({
                     ).length;
 
                     return (
-                      <tr key={item.id} className="hover:bg-slate-50/70">
+                      <tr key={item.id} className="hover:bg-slate-50/70 transition-colors duration-150">
                         <td className="py-3 px-4 font-semibold text-[#0F294A] tabular-nums whitespace-nowrap align-top">
                           {item.code}
                         </td>
@@ -485,7 +522,7 @@ export function InventoryView({
                               setModalHistoryPage(1);
                             }}
                             aria-label={`ดูประวัติการยืม ${item.name}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#1D63B8] bg-sky-50/70 hover:bg-sky-100 border border-sky-200 rounded-md cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#1D63B8] bg-sky-50/70 hover:bg-sky-100 border border-sky-200 rounded-md hover:-translate-y-0.5 active:scale-[0.97] transition-all duration-150 cursor-pointer"
                           >
                             <History className="w-3.5 h-3.5" />
                             <span>ประวัติ ({totalHistoryCount})</span>
@@ -498,7 +535,7 @@ export function InventoryView({
                               })
                             }
                             aria-label={`เปลี่ยนสถานะ ${item.name}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-100 rounded-md cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-100 rounded-md hover:-translate-y-0.5 active:scale-[0.97] transition-all duration-150 cursor-pointer"
                           >
                             <Wrench className="w-3.5 h-3.5" />
                             <span>{item.status === 'active' ? 'แจ้งซ่อม' : 'เปิดใช้งาน'}</span>
@@ -507,7 +544,7 @@ export function InventoryView({
                             type="button"
                             onClick={() => onDeleteEquipment(item.id)}
                             aria-label={`ลบอุปกรณ์ ${item.name}`}
-                            className="inline-flex items-center p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
+                            className="inline-flex items-center p-1.5 text-slate-400 hover:text-red-600 rounded-md transition-colors duration-150 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -519,10 +556,17 @@ export function InventoryView({
               </table>
             </div>
           </div>
-        </>
+        </motion.div>
       ) : subTab === 'equipment-history' ? (
         /* Full Paginated Equipment Borrow History Tab */
-        <div className="space-y-4">
+        <motion.div
+          key="equipment-history"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+          className="space-y-4"
+        >
           <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -684,7 +728,7 @@ export function InventoryView({
                             <button
                               type="button"
                               onClick={() => onPrintRequest(req)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#131540] border border-slate-200 rounded-lg bg-white cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#131540] border border-slate-200 rounded-lg bg-white hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer"
                             >
                               <Printer className="w-3.5 h-3.5" />
                               <span>PDF</span>
@@ -717,10 +761,17 @@ export function InventoryView({
               </div>
             )}
           </section>
-        </div>
+        </motion.div>
       ) : (
         /* Studio Room Live Status & Usage History Tab */
-        <div className="space-y-5">
+        <motion.div
+          key="studio"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+          className="space-y-5"
+        >
           {/* Live Studio Status Card */}
           <section className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
             <div className="px-6 py-4 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -913,7 +964,7 @@ export function InventoryView({
                             <button
                               type="button"
                               onClick={() => onPrintRequest(req)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#0F294A] border border-slate-200 rounded-md bg-white cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#0F294A] border border-slate-200 rounded-md bg-white hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.97] transition-all duration-150 cursor-pointer"
                             >
                               <Printer className="w-3.5 h-3.5" />
                               <span>PDF</span>
@@ -944,18 +995,32 @@ export function InventoryView({
               />
             )}
           </section>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Equipment Borrow History Modal */}
-      {historyItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`ประวัติการยืมอุปกรณ์ ${historyItem.name}`}
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-4 animate-modal-backdrop"
-        >
-          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden animate-modal-pop">
+      <AnimatePresence>
+        {historyItem && (
+          <motion.div
+            key="inventory-history-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`ประวัติการยืมอุปกรณ์ ${historyItem.name}`}
+            className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <motion.div
+              key="inventory-history-card"
+              initial={{ opacity: 0, scale: 0.96, y: 6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden"
+            >
             <div className="px-6 py-4 bg-[#131540] text-white flex items-center justify-between gap-4 shrink-0">
               <div className="min-w-0">
                 <div className="text-xs text-sky-200 tabular-nums">
@@ -1058,9 +1123,10 @@ export function InventoryView({
                 />
               </div>
             )}
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

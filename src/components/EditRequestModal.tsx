@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { AlertCircle, Plus, Save, Trash2, X } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { AlertCircle, Loader2, Plus, Save, Trash2, X } from 'lucide-react';
 import type {
   EquipmentItem,
   EquipmentRequest,
@@ -22,7 +23,7 @@ interface EditRequestModalProps {
   inventory: EquipmentItem[];
   academicYears: string[];
   canChangeStatus?: boolean;
-  onSave: (updated: ServiceRequest) => void;
+  onSave: (updated: ServiceRequest) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -98,9 +99,11 @@ export function EditRequestModal({
   );
 
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!fullName.trim() || !phone.trim()) {
       setError('กรุณากรอกชื่อ-นามสกุลและเบอร์โทรศัพท์ผู้ขอใช้');
       return;
@@ -151,7 +154,12 @@ export function EditRequestModal({
         durationDays: dur,
         items,
       };
-      onSave(nextReq);
+      setSaving(true);
+      try {
+        await Promise.resolve(onSave(nextReq));
+      } finally {
+        setSaving(false);
+      }
     } else {
       if (!activityName.trim() || slots.length === 0) {
         setError('กรุณากรอกชื่อกิจกรรมและกำหนดช่วงเวลาอย่างน้อย 1 ช่วง');
@@ -170,18 +178,33 @@ export function EditRequestModal({
         coordinatorName: coordinatorName.trim(),
         coordinatorPhone: coordinatorPhone.trim(),
       };
-      onSave(nextReq);
+      setSaving(true);
+      try {
+        await Promise.resolve(onSave(nextReq));
+      } finally {
+        setSaving(false);
+      }
     }
   };
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label={`แก้ไขคำร้อง ${request.docNumber}`}
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-4 animate-modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
-      <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden animate-modal-pop">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 6 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+      >
         <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between gap-4 shrink-0">
           <div>
             <div className="text-xs text-sky-200 tabular-nums">
@@ -649,20 +672,26 @@ export function EditRequestModal({
             <button
               type="button"
               onClick={onClose}
+              disabled={saving}
               className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium bg-[#0F294A] hover:bg-[#163A66] text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              disabled={saving}
+              className="px-4 py-2 text-xs font-medium bg-[#0F294A] hover:bg-[#163A66] disabled:opacity-60 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
             >
-              <Save className="w-3.5 h-3.5" />
-              <span>บันทึกการแก้ไข</span>
+              {saving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Save className="w-3.5 h-3.5" />
+              )}
+              <span>{saving ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}</span>
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

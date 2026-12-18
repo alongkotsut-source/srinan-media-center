@@ -84,6 +84,51 @@ export function isPermissionError(error: unknown): boolean {
   );
 }
 
+const PUBLIC_BRANDING_CACHE_KEY = 'srinan_public_branding_cache_v1';
+
+export const PUBLIC_SETTINGS_RULE_SNIPPET = `match /settings/public {
+  allow read: if true;
+  allow write: if isAdmin();
+}`;
+
+export function loadCachedPublicBranding(): Partial<PublicBrandingSettings> | null {
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_BRANDING_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PublicBrandingSettings>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      schoolName: typeof parsed.schoolName === 'string' ? parsed.schoolName : undefined,
+      centerName: typeof parsed.centerName === 'string' ? parsed.centerName : undefined,
+      logoDataUrl:
+        typeof parsed.logoDataUrl === 'string' && isSafeImageUrl(parsed.logoDataUrl)
+          ? parsed.logoDataUrl.trim()
+          : '',
+      landingHeroImageUrl:
+        typeof parsed.landingHeroImageUrl === 'string' &&
+        isSafeImageUrl(parsed.landingHeroImageUrl)
+          ? parsed.landingHeroImageUrl.trim()
+          : '',
+      activeAcademicYear:
+        typeof parsed.activeAcademicYear === 'string' ? parsed.activeAcademicYear : undefined,
+      workingHoursStart:
+        typeof parsed.workingHoursStart === 'string' ? parsed.workingHoursStart : undefined,
+      workingHoursEnd:
+        typeof parsed.workingHoursEnd === 'string' ? parsed.workingHoursEnd : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedPublicBranding(branding: Partial<PublicBrandingSettings>): void {
+  try {
+    window.localStorage.setItem(PUBLIC_BRANDING_CACHE_KEY, JSON.stringify(branding));
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
 export function extractPublicBranding(settings: SystemSettings): PublicBrandingSettings {
   return {
     schoolName: settings.schoolName,
@@ -105,11 +150,10 @@ export function extractPublicBranding(settings: SystemSettings): PublicBrandingS
 export async function syncPublicBrandingToFirestore(
   settings: SystemSettings
 ): Promise<{ ok: boolean; error?: unknown }> {
+  const payload = extractPublicBranding(settings);
+  saveCachedPublicBranding(payload);
   try {
-    await setDoc(
-      doc(db, 'settings', 'public'),
-      stripUndefined(extractPublicBranding(settings))
-    );
+    await setDoc(doc(db, 'settings', 'public'), stripUndefined(payload));
     return { ok: true };
   } catch (error) {
     console.warn('Could not sync settings/public (check Firestore rules for settings/public):', error);
@@ -118,25 +162,52 @@ export async function syncPublicBrandingToFirestore(
 }
 
 /**
+ * Probes Firestore REST API WITHOUT auth headers to verify whether unauthenticated
+ * pre-login visitors can actually read `settings/public`.
+ */
+export async function checkPublicBrandingReadable(): Promise<
+  'readable' | 'missing' | 'permission_denied' | 'unknown'
+> {
+  try {
+    const projectId = db.app.options.projectId;
+    if (!projectId) return 'unknown';
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/(default)/documents/settings/public`;
+    const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+    if (res.status === 200) return 'readable';
+    if (res.status === 404) return 'missing';
+    if (res.status === 403 || res.status === 401) return 'permission_denied';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
  * Public pre-login subscription for non-sensitive branding (school name, logo, landing hero image).
- * Silently falls back to defaults if `settings/public` does not exist or rules have not been updated yet.
+ * Preserves local browser cache if `settings/public` is blocked by Firestore rules before deployment.
  */
 export function subscribePublicBranding(
-  onData: (branding: Partial<PublicBrandingSettings> | null) => void
+  onData: (branding: Partial<PublicBrandingSettings> | null) => void,
+  onPermissionDenied?: () => void
 ): Unsubscribe {
   const ref = doc(db, 'settings', 'public');
   return onSnapshot(
     ref,
     (snap) => {
       if (!snap.exists()) {
-        onData(null);
         return;
       }
-      onData(snap.data() as Partial<PublicBrandingSettings>);
+      const data = snap.data() as Partial<PublicBrandingSettings>;
+      saveCachedPublicBranding(data);
+      onData(data);
     },
-    () => {
-      // Non-blocking fallback for unauthenticated landing screen before public rules are deployed
-      onData(null);
+    (error) => {
+      if (isPermissionError(error)) {
+        onPermissionDenied?.();
+      }
+      // Keep any previously cached branding instead of wiping it to null
     }
   );
 }

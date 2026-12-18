@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   AlertCircle,
   Loader2,
@@ -175,14 +176,22 @@ export function SignatureModal({
   const displayName = userName.trim() || userEmail.split('@')[0] || 'ผู้ใช้งาน';
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label="ตั้งค่าลายเซ็นสำหรับพิมพ์เอกสาร"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
       className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
     >
-      <form
+      <motion.form
         onSubmit={handleSubmit}
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 6 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
         className="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]"
       >
         {/* Header */}
@@ -392,7 +401,7 @@ export function SignatureModal({
           <button
             type="submit"
             disabled={saving || processingFile}
-            className="px-5 py-2 text-xs sm:text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-2 cursor-pointer"
+            className="px-5 py-2 text-xs sm:text-sm font-semibold bg-[#131540] hover:bg-[#1E2258] disabled:opacity-60 text-white rounded-xl inline-flex items-center gap-2 cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97]"
           >
             {saving ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -402,7 +411,7 @@ export function SignatureModal({
             <span>{saving ? 'กำลังบันทึก...' : 'บันทึกลายเซ็น'}</span>
           </button>
         </div>
-      </form>
-    </div>
+      </motion.form>
+    </motion.div>
   );
 }
