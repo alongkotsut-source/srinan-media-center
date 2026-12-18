@@ -97,6 +97,17 @@ service cloud.firestore {
       allow delete: if isStaffOrHigher();
     }
 
+    // Studio Rooms Catalog (readable by signed-in school users; managed by Staff/Head/Admin)
+    match /studios/{studioId} {
+      allow read: if isAuthorizedSchoolUser();
+      allow create, update: if isStaffOrHigher()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.capacity is number
+        && request.resource.data.capacity >= 1;
+      allow delete: if isStaffOrHigher();
+    }
+
     // Service Requests (ศน.ศส.01 Equipment & ศน.ศส.02 Studio)
     match /requests/{requestId} {
       // Signed-in school users read requests to inspect live calendar bookings & own items

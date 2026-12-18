@@ -115,13 +115,18 @@ export function DashboardView({
 
   const metrics = useMemo(() => computeDashboardMetrics(requests, today), [requests, today]);
 
+  const visibleInventory = useMemo(
+    () => inventory.filter((item) => !item.isHidden),
+    [inventory]
+  );
+
   const inventoryStats = useMemo(() => {
-    const totalUnits = inventory.reduce((sum, item) => sum + item.totalQty, 0);
-    const availableUnits = inventory.reduce((sum, item) => sum + item.availableQty, 0);
+    const totalUnits = visibleInventory.reduce((sum, item) => sum + item.totalQty, 0);
+    const availableUnits = visibleInventory.reduce((sum, item) => sum + item.availableQty, 0);
     const utilizationPct =
       totalUnits > 0 ? Math.min(100, Math.round((metrics.borrowedItemUnits / totalUnits) * 100)) : 0;
     return { totalUnits, availableUnits, utilizationPct };
-  }, [inventory, metrics.borrowedItemUnits]);
+  }, [visibleInventory, metrics.borrowedItemUnits]);
 
   const allAccountAlerts = useMemo(
     () =>
@@ -1099,6 +1104,13 @@ export function DashboardView({
                       <div className="text-sm font-semibold text-slate-900 leading-snug">
                         {booking.activityName}
                       </div>
+                      {booking.studioName && (
+                        <div>
+                          <span className="inline-block px-2 py-0.5 rounded bg-sky-50 text-[#1D63B8] border border-sky-200 text-[11px] font-medium">
+                            {booking.studioName}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-200/80">
                         <span className="truncate">{booking.requester.fullName}</span>
                         <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
@@ -1271,7 +1283,7 @@ export function DashboardView({
                         >
                           {req.type === 'equipment'
                             ? `ยืมอุปกรณ์ ศน.ศส.01 · ${req.items.length} รายการ`
-                            : `จองห้องสตูดิโอ ศน.ศส.02 · ${req.attendeeCount} คน`}
+                            : `จอง${req.studioName || 'ห้องสตูดิโอ'} ศน.ศส.02 · ${req.attendeeCount} คน`}
                         </div>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">

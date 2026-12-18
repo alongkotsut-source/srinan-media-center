@@ -113,7 +113,7 @@ export function EquipmentFormView({
   );
 
   const activeInventory = useMemo(
-    () => inventory.filter((eq) => eq.status === 'active'),
+    () => inventory.filter((eq) => eq.status === 'active' && !eq.isHidden),
     [inventory]
   );
 

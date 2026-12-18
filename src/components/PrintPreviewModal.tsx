@@ -396,6 +396,10 @@ export function PrintPreviewModal({
                 </div>
                 <div className="border border-slate-800 px-3 py-2 space-y-1 text-[13.5px] leading-[1.35] break-inside-avoid print-break-avoid">
                   <div>
+                    <span className="font-semibold">ห้องสตูดิโอที่ขอใช้:</span>{' '}
+                    {request.studioName || 'ห้องสตูดิโอ ศูนย์พัฒนาสื่อฯ'}
+                  </div>
+                  <div>
                     <span className="font-semibold">ชื่อกิจกรรม / รายการที่ผลิต:</span>{' '}
                     {request.activityName}
                   </div>

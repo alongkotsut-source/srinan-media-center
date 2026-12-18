@@ -12,6 +12,7 @@ import type {
   ServiceRequest,
   SignatureSize,
   StudioRequest,
+  StudioRoom,
   SystemSettings,
   TimeSlot,
   UserRole,
@@ -253,6 +254,16 @@ export function calculateDurationDays(borrowDateTime: string, returnDateTime: st
   return Math.max(1, Math.ceil(diffMs / dayMs));
 }
 
+export function doesRequestMatchStudio(
+  req: StudioRequest,
+  studioId?: string,
+  isPrimaryRoom = false
+): boolean {
+  if (!studioId) return true;
+  if (req.studioId) return req.studioId === studioId;
+  return isPrimaryRoom;
+}
+
 /**
  * Checks whether a proposed studio booking slot overlaps with any APPROVED studio booking
  * (including multi-slot studio requests).
@@ -262,7 +273,9 @@ export function findStudioConflict(
   requests: ServiceRequest[],
   startDateTime: string,
   endDateTime: string,
-  excludeRequestId?: string
+  excludeRequestId?: string,
+  studioId?: string,
+  isPrimaryRoom = false
 ): StudioRequest | null {
   if (!startDateTime || !endDateTime) return null;
   const startMs = new Date(startDateTime).getTime();
@@ -273,6 +286,7 @@ export function findStudioConflict(
     if (req.type !== 'studio') continue;
     if (req.status !== 'approved') continue;
     if (excludeRequestId && req.id === excludeRequestId) continue;
+    if (!doesRequestMatchStudio(req, studioId, isPrimaryRoom)) continue;
 
     const slots = getStudioSlots(req);
     for (const slot of slots) {
@@ -292,7 +306,9 @@ export function findStudioConflict(
 export function findMultiSlotStudioConflicts(
   requests: ServiceRequest[],
   slots: TimeSlot[],
-  excludeRequestId?: string
+  excludeRequestId?: string,
+  studioId?: string,
+  isPrimaryRoom = false
 ): { slotIndex: number; message: string; conflictRequest?: StudioRequest } | null {
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i];
@@ -322,7 +338,9 @@ export function findMultiSlotStudioConflicts(
       requests,
       slot.startDateTime,
       slot.endDateTime,
-      excludeRequestId
+      excludeRequestId,
+      studioId,
+      isPrimaryRoom
     );
     if (conflict) {
       return {
@@ -373,6 +391,9 @@ export function validateEquipmentSelection(
     if (!item) {
       return { valid: false, error: 'ไม่พบข้อมูลอุปกรณ์ที่เลือกในคลัง' };
     }
+    if (item.isHidden) {
+      return { valid: false, error: `อุปกรณ์ "${item.name}" ถูกซ่อนจากรายการยืมชั่วคราว` };
+    }
     if (item.status !== 'active') {
       return { valid: false, error: `อุปกรณ์ "${item.name}" อยู่ระหว่างซ่อมบำรุง` };
     }
@@ -385,6 +406,14 @@ export function validateEquipmentSelection(
   }
 
   return { valid: true };
+}
+
+export function isEquipmentVisibleForBorrow(item: EquipmentItem): boolean {
+  return !item.isHidden;
+}
+
+export function isStudioRoomVisibleForBooking(room: StudioRoom): boolean {
+  return !room.isHidden;
 }
 
 /**
@@ -1066,6 +1095,15 @@ export function getStudioLiveStatus(
   requests: ServiceRequest[],
   now: Date = new Date()
 ): StudioCurrentStatus {
+  return getStudioLiveStatusForRoom(requests, undefined, false, now);
+}
+
+export function getStudioLiveStatusForRoom(
+  requests: ServiceRequest[],
+  studioId?: string,
+  isPrimaryRoom = false,
+  now: Date = new Date()
+): StudioCurrentStatus {
   const nowMs = now.getTime();
   const todayKey = toDateKey(now);
   let activeBooking: StudioRequest | null = null;
@@ -1074,6 +1112,7 @@ export function getStudioLiveStatus(
 
   for (const req of requests) {
     if (req.type !== 'studio' || req.status !== 'approved') continue;
+    if (!doesRequestMatchStudio(req, studioId, isPrimaryRoom)) continue;
     for (const slot of getStudioSlots(req)) {
       const sMs = new Date(slot.startDateTime).getTime();
       const eMs = new Date(slot.endDateTime).getTime();

@@ -22,15 +22,18 @@ import {
   getEquipmentGroupLabel,
   getEquipmentLoansByDate,
   getSignatureSizeClasses,
+  getStudioLiveStatusForRoom,
   getThaiPublicHoliday,
   hasPreliminaryApproval,
   inferEquipmentGroupFromItems,
   isAllowedEmail,
   isEquipmentOverdue,
+  isEquipmentVisibleForBorrow,
   isOutsideWorkingHours,
   isRequestCompletedOrPast,
   isSafeImageUrl,
   isSafeSignatureDataUrl,
+  isStudioRoomVisibleForBooking,
   isWeekendOrHoliday,
   normalizeEmailKey,
   normalizeFirestoreRole,
@@ -60,6 +63,7 @@ import type {
   EquipmentRequest,
   ServiceRequest,
   StudioRequest,
+  StudioRoom,
 } from '../types';
 
 const sampleInventory: EquipmentItem[] = [
@@ -1019,10 +1023,134 @@ test('equipment category resolution, equipmentGroup routing, and role-based sign
   assert.equal(resolvedAvHead.title, 'หัวหน้างานโสตทัศนศึกษา');
 });
 
+test('hidden equipment and multi-room studio visibility, conflict scoping, and live status work correctly', () => {
+  const hiddenEq: EquipmentItem = {
+    ...sampleInventory[0],
+    id: 'eq-hidden',
+    code: 'HID-01',
+    name: 'กล้องสำรอง (ซ่อน)',
+    isHidden: true,
+  };
+  assert.equal(isEquipmentVisibleForBorrow(sampleInventory[0]), true);
+  assert.equal(isEquipmentVisibleForBorrow(hiddenEq), false);
+  const hiddenResult = validateEquipmentSelection(
+    [{ equipmentId: 'eq-hidden', quantity: 1 }],
+    [...sampleInventory, hiddenEq]
+  );
+  assert.equal(hiddenResult.valid, false);
+  assert.equal(hiddenResult.error?.includes('ถูกซ่อน'), true);
 
+  const visibleRoom: StudioRoom = {
+    id: 'studio-1',
+    code: 'ST-01',
+    name: 'ห้องสตูดิโอหลัก',
+    capacity: 15,
+    status: 'active',
+    isHidden: false,
+  };
+  const hiddenRoom: StudioRoom = {
+    id: 'studio-2',
+    code: 'ST-02',
+    name: 'ห้องสตูดิโอ 2',
+    capacity: 10,
+    status: 'active',
+    isHidden: true,
+  };
+  assert.equal(isStudioRoomVisibleForBooking(visibleRoom), true);
+  assert.equal(isStudioRoomVisibleForBooking(hiddenRoom), false);
 
+  const multiRoomBookings: StudioRequest[] = [
+    {
+      id: 'b-room1',
+      docNumber: 'ศน.ศส.02-69/101',
+      academicYear: '2569',
+      type: 'studio',
+      status: 'approved',
+      createdAt: '2026-12-17T08:00',
+      createdByEmail: 't1@srinan.ac.th',
+      requester: { type: 'teacher', fullName: 'ครูเอ', phone: '081' },
+      studioId: 'studio-1',
+      studioName: 'ห้องสตูดิโอหลัก',
+      activityName: 'บันทึกเทปห้อง 1',
+      attendeeCount: 5,
+      startDateTime: '2026-12-18T09:00',
+      endDateTime: '2026-12-18T11:00',
+      coordinatorName: 'ครูเอ',
+      coordinatorPhone: '081',
+    },
+    {
+      id: 'b-legacy',
+      docNumber: 'ศน.ศส.02-69/100',
+      academicYear: '2569',
+      type: 'studio',
+      status: 'approved',
+      createdAt: '2026-12-17T07:00',
+      createdByEmail: 't2@srinan.ac.th',
+      requester: { type: 'teacher', fullName: 'ครูบี', phone: '082' },
+      activityName: 'บันทึกเทปเดิม (ไม่มี studioId)',
+      attendeeCount: 4,
+      startDateTime: '2026-12-18T13:00',
+      endDateTime: '2026-12-18T15:00',
+      coordinatorName: 'ครูบี',
+      coordinatorPhone: '082',
+    },
+  ];
 
+  // Booking studio-2 at the same time as studio-1 should NOT conflict
+  assert.equal(
+    findStudioConflict(
+      multiRoomBookings,
+      '2026-12-18T09:30',
+      '2026-12-18T10:30',
+      undefined,
+      'studio-2',
+      false
+    ),
+    null
+  );
+  // Booking studio-1 at the same time DOES conflict
+  assert.equal(
+    findStudioConflict(
+      multiRoomBookings,
+      '2026-12-18T09:30',
+      '2026-12-18T10:30',
+      undefined,
+      'studio-1',
+      true
+    )?.id,
+    'b-room1'
+  );
+  // Primary room detects legacy booking (without studioId), while secondary room does not
+  assert.equal(
+    findMultiSlotStudioConflicts(
+      multiRoomBookings,
+      [{ startDateTime: '2026-12-18T13:30', endDateTime: '2026-12-18T14:30' }],
+      undefined,
+      'studio-1',
+      true
+    )?.conflictRequest?.id,
+    'b-legacy'
+  );
+  assert.equal(
+    findMultiSlotStudioConflicts(
+      multiRoomBookings,
+      [{ startDateTime: '2026-12-18T13:30', endDateTime: '2026-12-18T14:30' }],
+      undefined,
+      'studio-2',
+      false
+    ),
+    null
+  );
 
+  // Live status per room at 2026-12-18T09:30
+  const checkNow = new Date('2026-12-18T09:30:00');
+  const room1Status = getStudioLiveStatusForRoom(multiRoomBookings, 'studio-1', true, checkNow);
+  assert.equal(room1Status.inUseNow, true);
+  assert.equal(room1Status.activeBooking?.id, 'b-room1');
+  assert.equal(room1Status.upcomingToday.length, 1);
+  assert.equal(room1Status.upcomingToday[0].request.id, 'b-legacy');
 
-
-
+  const room2Status = getStudioLiveStatusForRoom(multiRoomBookings, 'studio-2', false, checkNow);
+  assert.equal(room2Status.inUseNow, false);
+  assert.equal(room2Status.upcomingToday.length, 0);
+});

@@ -25,6 +25,7 @@ import type {
   NavTab,
   ReturnCondition,
   ServiceRequest,
+  StudioRoom,
   SystemSettings,
   UserRole,
 } from '../types';
@@ -52,6 +53,7 @@ import { PaginationBar } from './PaginationBar';
 interface RequestsCenterViewProps {
   requests: ServiceRequest[];
   inventory?: EquipmentItem[];
+  studios?: StudioRoom[];
   role: UserRole;
   headUnit: HeadUnit;
   canSwitchHeadUnit?: boolean;
@@ -167,6 +169,7 @@ function buildSteps(req: ServiceRequest): StepDef[] {
 export function RequestsCenterView({
   requests,
   inventory = [],
+  studios = [],
   role,
   headUnit,
   canSwitchHeadUnit = false,
@@ -538,7 +541,14 @@ export function RequestsCenterView({
             const studioConflictOnReview =
               req.type === 'studio' &&
               (req.status === 'pending_staff' || req.status === 'pending_head')
-                ? findStudioConflict(requests, req.startDateTime, req.endDateTime, req.id)
+                ? findStudioConflict(
+                    requests,
+                    req.startDateTime,
+                    req.endDateTime,
+                    req.id,
+                    req.studioId,
+                    Boolean(req.studioId && studios[0]?.id === req.studioId)
+                  )
                 : null;
 
             const currentNote = noteById[req.id] ?? '';
@@ -604,6 +614,14 @@ export function RequestsCenterView({
                             }`}
                           >
                             {getEquipmentGroupLabel(defaultEqUnit)}
+                          </span>
+                        </>
+                      )}
+                      {req.type === 'studio' && req.studioName && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-50 text-[#1D63B8] border border-sky-200">
+                            {req.studioName}
                           </span>
                         </>
                       )}

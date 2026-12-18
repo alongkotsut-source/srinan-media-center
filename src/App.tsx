@@ -32,10 +32,12 @@ import {
 } from './firebase';
 import {
   addEquipmentToFirestore,
+  addStudioToFirestore,
   checkPublicBrandingReadable,
   createRequestInFirestore,
   deleteEquipmentFromFirestore,
   deleteRequestWithStockRestore,
+  deleteStudioFromFirestore,
   deleteUserRoleFromFirestore,
   ensureUserProfileDocument,
   extractPublicBranding,
@@ -53,6 +55,7 @@ import {
   subscribeEquipment,
   subscribePublicBranding,
   subscribeRequests,
+  subscribeStudios,
   subscribeSystemSettings,
   subscribeUserProfile,
   syncPublicBrandingToFirestore,
@@ -60,6 +63,7 @@ import {
   updateEquipmentInFirestore,
   updateRequestInFirestore,
   updateRequestWithStockTransaction,
+  updateStudioInFirestore,
   updateUserSignatureInFirestore,
   upsertUserRoleInFirestore,
   type FirestoreUserProfile,
@@ -75,6 +79,7 @@ import type {
   ServiceRequest,
   SignatureSize,
   StudioRequest,
+  StudioRoom,
   SystemSettings,
   UserProfile,
   UserRole,
@@ -84,6 +89,7 @@ import {
   canEditRequest,
   generateDocNumber,
   getAllowedTabsForRole,
+  isStaffOrHigher,
   resolveEquipmentCategories,
   resolveEquipmentRequestHeadUnit,
   resolveRoleSignatory,
@@ -241,6 +247,8 @@ export default function App() {
   // Firestore real-time collections state (zero localStorage / zero mock data)
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [inventory, setInventory] = useState<EquipmentItem[]>([]);
+  const [studios, setStudios] = useState<StudioRoom[]>([]);
+  const [studiosRuleWarning, setStudiosRuleWarning] = useState(false);
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SYSTEM_SETTINGS);
   const [settingsLoadedFromServer, setSettingsLoadedFromServer] = useState(false);
   const [publicSyncWarning, setPublicSyncWarning] = useState('');
@@ -304,6 +312,8 @@ export default function App() {
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
+        setStudios([]);
+        setStudiosRuleWarning(false);
         setSettingsLoadedFromServer(false);
         setPublicSyncWarning('');
         setFirestorePermissionNotice('');
@@ -320,6 +330,8 @@ export default function App() {
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
+        setStudios([]);
+        setStudiosRuleWarning(false);
         setFirestorePermissionNotice('');
         setAuthError(UNAUTHORIZED_EMAIL_MESSAGE);
         setAuthReady(true);
@@ -504,10 +516,24 @@ export default function App() {
       }
     );
 
+    const unsubStudios = subscribeStudios(
+      (items) => {
+        setStudios(items);
+        setStudiosRuleWarning(false);
+      },
+      () => {
+        setStudiosRuleWarning(true);
+      },
+      (err) => {
+        console.warn('Could not subscribe to studios collection:', err);
+      }
+    );
+
     return () => {
       unsubSettings();
       unsubEquipment();
       unsubRequests();
+      unsubStudios();
     };
   }, [authReady, firebaseUser?.uid]);
 
@@ -698,6 +724,8 @@ export default function App() {
         setViewAsRole(null);
         setRequests([]);
         setInventory([]);
+        setStudios([]);
+        setStudiosRuleWarning(false);
         setAuthError(UNAUTHORIZED_EMAIL_MESSAGE);
         try {
           await signOut(auth);
@@ -1196,6 +1224,40 @@ export default function App() {
       showToast('ลบรายการอุปกรณ์ออกจากคลังแล้ว');
     } catch (error) {
       handleFirestoreActionError('ไม่สามารถลบอุปกรณ์ออกจากคลังได้', error);
+    }
+  };
+
+  const handleAddStudio = async (room: Omit<StudioRoom, 'id'>) => {
+    const created: StudioRoom = { ...room, id: `studio-${Date.now()}` };
+    try {
+      await addStudioToFirestore(created);
+      setStudiosRuleWarning(false);
+      showToast(`เพิ่มห้องสตูดิโอ "${room.name}" เข้าสู่ระบบเรียบร้อยแล้ว`);
+    } catch (error) {
+      if (isPermissionError(error)) setStudiosRuleWarning(true);
+      handleFirestoreActionError('ไม่สามารถเพิ่มห้องสตูดิโอได้', error);
+    }
+  };
+
+  const handleUpdateStudio = async (id: string, patch: Partial<StudioRoom>) => {
+    try {
+      await updateStudioInFirestore(id, patch);
+      setStudiosRuleWarning(false);
+      showToast('อัปเดตข้อมูลห้องสตูดิโอเรียบร้อยแล้ว');
+    } catch (error) {
+      if (isPermissionError(error)) setStudiosRuleWarning(true);
+      handleFirestoreActionError('ไม่สามารถอัปเดตข้อมูลห้องสตูดิโอได้', error);
+    }
+  };
+
+  const handleDeleteStudio = async (id: string) => {
+    try {
+      await deleteStudioFromFirestore(id);
+      setStudiosRuleWarning(false);
+      showToast('ลบห้องสตูดิโอออกจากระบบแล้ว');
+    } catch (error) {
+      if (isPermissionError(error)) setStudiosRuleWarning(true);
+      handleFirestoreActionError('ไม่สามารถลบห้องสตูดิโอได้', error);
     }
   };
 
@@ -2063,6 +2125,7 @@ export default function App() {
                 <StudioFormView
                   currentUser={currentUser}
                   requests={requests}
+                  studios={studios}
                   settings={settings}
                   savedRequesterInfo={savedRequesterInfo}
                   prefillDate={prefillStudioDate}
@@ -2074,6 +2137,7 @@ export default function App() {
                 <RequestsCenterView
                   requests={scopedRequests}
                   inventory={inventory}
+                  studios={studios}
                   role={role}
                   headUnit={effectiveHeadUnit}
                   canSwitchHeadUnit={actualRole === 'admin'}
@@ -2098,11 +2162,17 @@ export default function App() {
               {activeTab === 'inventory' && (
                 <InventoryView
                   inventory={inventory}
+                  studios={studios}
                   requests={requests}
                   settings={settings}
+                  canManage={isStaffOrHigher(role)}
+                  studiosRuleWarning={studiosRuleWarning}
                   onAddEquipment={handleAddEquipment}
                   onUpdateEquipment={handleUpdateEquipment}
                   onDeleteEquipment={handleDeleteEquipment}
+                  onAddStudio={handleAddStudio}
+                  onUpdateStudio={handleUpdateStudio}
+                  onDeleteStudio={handleDeleteStudio}
                   onPrintRequest={setPrintTarget}
                 />
               )}
@@ -2182,6 +2252,7 @@ export default function App() {
             key={`edit-modal-${editTarget.id}`}
             request={editTarget}
             inventory={inventory}
+            studios={studios}
             academicYears={settings.academicYears}
             settings={settings}
             canChangeStatus={role === 'admin' || role === 'head'}

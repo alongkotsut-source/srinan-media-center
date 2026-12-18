@@ -81,8 +81,9 @@ export function LandingView({
     setImgFailed(false);
   }, [heroImageSrc]);
 
-  const totalUnits = inventory.reduce((sum, item) => sum + item.totalQty, 0);
-  const availableUnits = inventory.reduce((sum, item) => sum + item.availableQty, 0);
+  const visibleInventory = inventory.filter((item) => !item.isHidden);
+  const totalUnits = visibleInventory.reduce((sum, item) => sum + item.totalQty, 0);
+  const availableUnits = visibleInventory.reduce((sum, item) => sum + item.availableQty, 0);
   const readyPct = totalUnits > 0 ? Math.round((availableUnits / totalUnits) * 100) : 100;
   const activeAcademicRequests = requests.filter(
     (r) => r.academicYear === settings.activeAcademicYear
@@ -308,7 +309,7 @@ export function LandingView({
                   <div className="pt-3 border-t border-white/15 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200 tabular-nums">
                     <span>
                       {hasLiveStats
-                        ? `อุปกรณ์ในระบบ ${inventory.length} หมวดรายการ`
+                        ? `อุปกรณ์ในระบบ ${visibleInventory.length} หมวดรายการ`
                         : 'รองรับยืมอุปกรณ์และจองห้องสตูดิโอ'}
                     </span>
                     <span className="hidden sm:inline text-white/40" aria-hidden="true">·</span>

@@ -66,6 +66,18 @@ export interface EquipmentItem {
   availableQty: number;
   unit: string;
   status: 'active' | 'maintenance';
+  isHidden?: boolean;
+}
+
+export interface StudioRoom {
+  id: string;
+  code: string;
+  name: string;
+  location?: string;
+  capacity: number;
+  description?: string;
+  status: 'active' | 'maintenance';
+  isHidden?: boolean;
 }
 
 export interface RequestedEquipmentLine {
@@ -169,6 +181,8 @@ export interface EquipmentRequest extends BaseRequest {
 
 export interface StudioRequest extends BaseRequest {
   type: 'studio';
+  studioId?: string;
+  studioName?: string;
   activityName: string;
   attendeeCount: number;
   subject?: string;

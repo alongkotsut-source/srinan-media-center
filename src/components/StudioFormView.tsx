@@ -15,11 +15,13 @@ import type {
   RequesterType,
   ServiceRequest,
   StudioRequest,
+  StudioRoom,
   SystemSettings,
   TimeSlot,
   UserProfile,
 } from '../types';
 import {
+  doesRequestMatchStudio,
   findMultiSlotStudioConflicts,
   formatThaiDate,
   formatTimeRange,
@@ -35,6 +37,7 @@ import { ThaiDateTimeInput } from './ThaiDateTimeInput';
 interface StudioFormViewProps {
   currentUser: UserProfile;
   requests: ServiceRequest[];
+  studios?: StudioRoom[];
   settings: SystemSettings;
   savedRequesterInfo?: RequesterInfo | null;
   prefillDate?: string;
@@ -59,6 +62,7 @@ function addDaysToIsoDate(isoDate: string, days: number): string {
 
 export function StudioFormView({
   requests,
+  studios = [],
   settings,
   savedRequesterInfo,
   prefillDate,
@@ -100,7 +104,37 @@ export function StudioFormView({
     setSubject(savedRequesterInfo.subject || '');
   }, [savedRequesterInfo]);
 
-  // Studio activity & multi-slot schedule
+  // Studio room selection, activity & multi-slot schedule
+  const visibleStudios = useMemo(
+    () => studios.filter((room) => !room.isHidden),
+    [studios]
+  );
+  const [selectedStudioId, setSelectedStudioId] = useState<string>(() => {
+    const firstActive = visibleStudios.find((r) => r.status === 'active') || visibleStudios[0];
+    return firstActive?.id ?? '';
+  });
+
+  useEffect(() => {
+    if (visibleStudios.length === 0) {
+      if (selectedStudioId) setSelectedStudioId('');
+      return;
+    }
+    const stillValid = visibleStudios.some((r) => r.id === selectedStudioId);
+    if (!stillValid) {
+      const firstActive = visibleStudios.find((r) => r.status === 'active') || visibleStudios[0];
+      setSelectedStudioId(firstActive?.id ?? '');
+    }
+  }, [visibleStudios, selectedStudioId]);
+
+  const selectedStudio = useMemo(
+    () => visibleStudios.find((r) => r.id === selectedStudioId) ?? null,
+    [visibleStudios, selectedStudioId]
+  );
+  const isPrimarySelectedRoom =
+    Boolean(selectedStudio) && studios[0]?.id === selectedStudio?.id;
+  const allConfiguredStudiosHidden = studios.length > 0 && visibleStudios.length === 0;
+  const selectedRoomInMaintenance = selectedStudio?.status === 'maintenance';
+
   const [activityName, setActivityName] = useState('');
   const [attendeeCount, setAttendeeCount] = useState(5);
   const [slots, setSlots] = useState<DraftSlot[]>([
@@ -131,8 +165,15 @@ export function StudioFormView({
     departmentSelect === OTHER_DEPARTMENT_VALUE ? customDepartment.trim() : departmentSelect;
 
   const multiConflict = useMemo(
-    () => findMultiSlotStudioConflicts(requests, slots),
-    [requests, slots]
+    () =>
+      findMultiSlotStudioConflicts(
+        requests,
+        slots,
+        undefined,
+        selectedStudio?.id,
+        isPrimarySelectedRoom
+      ),
+    [requests, slots, selectedStudio?.id, isPrimarySelectedRoom]
   );
 
   const afterHoursResults = useMemo(() => {
@@ -160,6 +201,9 @@ export function StudioFormView({
     const list: Array<{ req: StudioRequest; slot: TimeSlot }> = [];
     for (const req of requests) {
       if (req.type !== 'studio' || req.status !== 'approved') continue;
+      if (selectedStudio && !doesRequestMatchStudio(req, selectedStudio.id, isPrimarySelectedRoom)) {
+        continue;
+      }
       for (const slot of getStudioSlots(req)) {
         if (selectedDates.includes(slot.startDateTime.slice(0, 10))) {
           list.push({ req, slot });
@@ -167,7 +211,7 @@ export function StudioFormView({
       }
     }
     return list.sort((a, b) => a.slot.startDateTime.localeCompare(b.slot.startDateTime));
-  }, [requests, selectedDates]);
+  }, [requests, selectedDates, selectedStudio, isPrimarySelectedRoom]);
 
   const handleAddSlot = () => {
     setSlots((prev) => {
@@ -213,6 +257,14 @@ export function StudioFormView({
       setErrorMsg('กรุณากรอกชั้น เลขที่ เลขประจำตัวนักเรียน และวิชาที่เกี่ยวข้องให้ครบถ้วน');
       return;
     }
+    if (allConfiguredStudiosHidden) {
+      setErrorMsg('ขณะนี้ไม่มีห้องสตูดิโอที่เปิดให้จอง กรุณาติดต่อเจ้าหน้าที่');
+      return;
+    }
+    if (selectedRoomInMaintenance) {
+      setErrorMsg(`ห้อง "${selectedStudio?.name}" อยู่ระหว่างปิดปรับปรุง ไม่สามารถจองได้ในขณะนี้`);
+      return;
+    }
     if (!activityName.trim()) {
       setErrorMsg('กรุณาระบุชื่อกิจกรรมที่ขอใช้ห้องสตูดิโอ');
       return;
@@ -241,6 +293,8 @@ export function StudioFormView({
       await Promise.resolve(
         onSubmit({
           type: 'studio',
+          studioId: selectedStudio?.id,
+          studioName: selectedStudio?.name,
           requester:
             requesterType === 'teacher'
               ? {
@@ -560,6 +614,71 @@ export function StudioFormView({
           </div>
 
           <div className="p-6 space-y-5">
+            {allConfiguredStudiosHidden ? (
+              <div
+                role="alert"
+                className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm flex items-start gap-2.5"
+              >
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold">ขณะนี้ปิดแสดงรายการห้องสตูดิโอชั่วคราว</div>
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    เจ้าหน้าที่ได้ซ่อนห้องสตูดิโอทั้งหมดไว้ชั่วคราว กรุณาติดต่อเจ้าหน้าที่หรือผู้ดูแลระบบ
+                  </p>
+                </div>
+              </div>
+            ) : visibleStudios.length > 0 ? (
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-slate-700">
+                  เลือกห้องสตูดิโอที่ต้องการขอใช้ <span className="text-red-600">*</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="เลือกห้องสตูดิโอ">
+                  {visibleStudios.map((room) => {
+                    const isSelected = room.id === selectedStudioId;
+                    const isMaint = room.status === 'maintenance';
+                    return (
+                      <button
+                        key={room.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        disabled={isMaint}
+                        onClick={() => setSelectedStudioId(room.id)}
+                        className={`p-3.5 rounded-xl border text-left transition-all duration-150 ${
+                          isMaint
+                            ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
+                            : isSelected
+                            ? 'bg-[#F1FAFF] border-[#009EF7] ring-2 ring-[#009EF7]/20 cursor-pointer'
+                            : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60 cursor-pointer'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-sm font-semibold text-[#131540]">
+                            [{room.code}] {room.name}
+                          </span>
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                              isMaint
+                                ? 'bg-amber-100 text-amber-800'
+                                : isSelected
+                                ? 'bg-[#131540] text-white'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {isMaint ? 'ปิดปรับปรุง' : isSelected ? 'เลือกอยู่' : 'พร้อมใช้'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 mt-1">
+                          ความจุ {room.capacity} คน
+                          {room.location ? ` · ${room.location}` : ''}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
               <div className="sm:col-span-8">
                 <label htmlFor="f02-activity" className="block text-sm font-medium text-slate-700 mb-1.5">
@@ -759,7 +878,12 @@ export function StudioFormView({
         <div className="flex items-center justify-end gap-3 pt-2">
           <button
             type="submit"
-            disabled={Boolean(multiConflict) || submitting}
+            disabled={
+              Boolean(multiConflict) ||
+              submitting ||
+              allConfiguredStudiosHidden ||
+              selectedRoomInMaintenance
+            }
             className="px-6 py-2.5 bg-[#131540] hover:bg-[#1E2258] disabled:bg-slate-300 disabled:text-slate-500 text-white text-sm font-semibold rounded-xl hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] disabled:hover:translate-y-0 disabled:hover:shadow-none transition-all duration-150 inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-sm"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

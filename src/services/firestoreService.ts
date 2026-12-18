@@ -22,6 +22,7 @@ import type {
   RequesterInfo,
   ServiceRequest,
   SignatureSize,
+  StudioRoom,
   SystemSettings,
   UserRole,
 } from '../types';
@@ -68,6 +69,7 @@ export const FIRESTORE_PATHS = {
   settingsDoc: 'settings/system',
   publicBrandingDoc: 'settings/public',
   equipment: 'equipment',
+  studios: 'studios',
   requests: 'requests',
   users: 'users',
 } as const;
@@ -90,6 +92,16 @@ const PUBLIC_BRANDING_CACHE_KEY = 'srinan_public_branding_cache_v1';
 export const PUBLIC_SETTINGS_RULE_SNIPPET = `match /settings/public {
   allow read: if true;
   allow write: if isAdmin();
+}`;
+
+export const STUDIOS_RULE_SNIPPET = `match /studios/{studioId} {
+  allow read: if isAuthorizedSchoolUser();
+  allow create, update: if isStaffOrHigher()
+    && request.resource.data.name is string
+    && request.resource.data.name.size() > 0
+    && request.resource.data.capacity is number
+    && request.resource.data.capacity >= 1;
+  allow delete: if isStaffOrHigher();
 }`;
 
 export function loadCachedPublicBranding(): Partial<PublicBrandingSettings> | null {
@@ -255,6 +267,34 @@ export function subscribeEquipment(
         onError(error);
       } else {
         handleFirestoreError(error, OperationType.LIST, FIRESTORE_PATHS.equipment);
+      }
+    }
+  );
+}
+
+export function subscribeStudios(
+  onData: (rooms: StudioRoom[]) => void,
+  onPermissionDenied?: () => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, FIRESTORE_PATHS.studios), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rooms = snapshot.docs
+        .map((d) => ({ ...(d.data() as Omit<StudioRoom, 'id'>), id: d.id }))
+        .sort((a, b) => (a.code || a.name).localeCompare(b.code || b.name, 'th'));
+      onData(rooms);
+    },
+    (error) => {
+      if (isPermissionError(error)) {
+        onPermissionDenied?.();
+        return;
+      }
+      if (onError) {
+        onError(error);
+      } else {
+        handleFirestoreError(error, OperationType.LIST, FIRESTORE_PATHS.studios);
       }
     }
   );
@@ -850,6 +890,36 @@ export async function deleteEquipmentFromFirestore(id: string): Promise<void> {
   const path = `${FIRESTORE_PATHS.equipment}/${id}`;
   try {
     await deleteDoc(doc(db, FIRESTORE_PATHS.equipment, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function addStudioToFirestore(room: StudioRoom): Promise<void> {
+  const path = `${FIRESTORE_PATHS.studios}/${room.id}`;
+  try {
+    await setDoc(doc(db, FIRESTORE_PATHS.studios, room.id), stripUndefined(room));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStudioInFirestore(
+  id: string,
+  patch: Partial<StudioRoom>
+): Promise<void> {
+  const path = `${FIRESTORE_PATHS.studios}/${id}`;
+  try {
+    await updateDoc(doc(db, FIRESTORE_PATHS.studios, id), stripUndefined(patch));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStudioFromFirestore(id: string): Promise<void> {
+  const path = `${FIRESTORE_PATHS.studios}/${id}`;
+  try {
+    await deleteDoc(doc(db, FIRESTORE_PATHS.studios, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
