@@ -402,13 +402,62 @@ function parseUserProfileDoc(
   };
 }
 
+const LOCAL_SIGNATURE_STORAGE_PREFIX = 'srinan_user_signature_v1:';
+
+export function readLocalUserSignature(email: string): {
+  signatureDataUrl?: string;
+  signatureSize?: SignatureSize;
+} {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  const emailKey = normalizeEmailKey(email);
+  if (!emailKey) return {};
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_SIGNATURE_STORAGE_PREFIX}${emailKey}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const signatureDataUrl =
+      typeof parsed.signatureDataUrl === 'string' && isSafeSignatureDataUrl(parsed.signatureDataUrl)
+        ? parsed.signatureDataUrl.trim()
+        : undefined;
+    const signatureSize =
+      parsed.signatureSize !== undefined ? normalizeSignatureSize(parsed.signatureSize) : undefined;
+    return { signatureDataUrl, signatureSize };
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalUserSignature(
+  email: string,
+  signatureDataUrl: string,
+  signatureSize: SignatureSize
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const emailKey = normalizeEmailKey(email);
+  if (!emailKey) return;
+  try {
+    const key = `${LOCAL_SIGNATURE_STORAGE_PREFIX}${emailKey}`;
+    if (!signatureDataUrl) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ signatureDataUrl, signatureSize })
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 /**
- * Safely ensures a user document exists at `doc(db, 'users', email.trim().toLowerCase())`:
- * - Always checks `getDoc(userRef)` first.
- * - If the document ALREADY exists (e.g., Admin pre-assigned their email & role):
- *   immediately reads its `role` & `headDepartment`, and updates ONLY `uid`, `photoURL`,
+ * Checks `doc(db, 'users', email.trim().toLowerCase())` on sign-in:
+ * - If the document ALREADY exists (e.g. admin, head, staff):
+ *   reads its `role`, `title`, and `headDepartment`, and updates ONLY `uid`, `photoURL`,
  *   and `lastLoginAt` (never overwriting `role` or `headDepartment`).
- * - ONLY when `!userSnap.exists()` creates the document with `role: 'user'`.
+ * - If the document does NOT exist (`!userSnap.exists()`):
+ *   DOES NOT call `setDoc` or create a Firestore document.
+ *   Returns an in-memory regular-user profile (`role: 'user'`) built from Firebase Auth.
  */
 export async function ensureUserProfileDocument(params: {
   uid: string;
@@ -428,26 +477,15 @@ export async function ensureUserProfileDocument(params: {
   }
 
   if (!userSnap.exists()) {
-    const newDoc = stripUndefined({
-      uid: params.uid,
-      email: emailKey,
-      displayName: params.displayName?.trim() || emailKey.split('@')[0],
-      photoURL: params.photoURL || '',
-      role: 'user' as UserRole,
-      createdAt: serverTimestamp(),
-      lastLoginAt: serverTimestamp(),
-    });
-    try {
-      await setDoc(userRef, newDoc);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, path);
-    }
+    const localSig = readLocalUserSignature(emailKey);
     return {
       email: emailKey,
       uid: params.uid,
-      displayName: newDoc.displayName,
-      photoURL: newDoc.photoURL,
+      displayName: params.displayName?.trim() || emailKey.split('@')[0],
+      photoURL: params.photoURL || '',
       role: 'user',
+      signatureDataUrl: localSig.signatureDataUrl,
+      signatureSize: localSig.signatureSize,
     };
   }
 
@@ -638,8 +676,10 @@ export async function deleteUserRoleFromFirestore(email: string): Promise<void> 
 }
 
 /**
- * Updates the current user's personal signature image & display size directly on `users/{emailKey}`
- * without touching `role` or `headDepartment` (allowed for all authenticated `@srinan.ac.th` users).
+ * Updates the current user's personal signature image & display size.
+ * - If `users/{emailKey}` exists in Firestore, updates it without touching `role` or `headDepartment`.
+ * - If `users/{emailKey}` does NOT exist (regular `@srinan.ac.th` user), stores it locally
+ *   without creating a `users` document in Firestore.
  */
 export async function updateUserSignatureInFirestore(params: {
   email: string;
@@ -650,6 +690,7 @@ export async function updateUserSignatureInFirestore(params: {
   if (!isAllowedEmail(emailKey)) {
     throw new Error(UNAUTHORIZED_EMAIL_MESSAGE);
   }
+  const userRef = doc(db, FIRESTORE_PATHS.users, emailKey);
   const path = `${FIRESTORE_PATHS.users}/${emailKey}`;
   const cleanUrl =
     params.signatureDataUrl && isSafeSignatureDataUrl(params.signatureDataUrl)
@@ -657,12 +698,25 @@ export async function updateUserSignatureInFirestore(params: {
       : '';
   const size = normalizeSignatureSize(params.signatureSize);
 
+  let snap;
   try {
-    await updateDoc(doc(db, FIRESTORE_PATHS.users, emailKey), {
+    snap = await getDoc(userRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    writeLocalUserSignature(emailKey, cleanUrl, size);
+    return;
+  }
+
+  try {
+    await updateDoc(userRef, {
       signatureDataUrl: cleanUrl ? cleanUrl : deleteField(),
       signatureSize: size,
       updatedAt: serverTimestamp(),
     });
+    writeLocalUserSignature(emailKey, '', size);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -670,7 +724,8 @@ export async function updateUserSignatureInFirestore(params: {
 
 /**
  * Persists the user's most recently filled requester details on `users/{emailKey}`
- * so subsequent requests auto-fill Section 1 while staying fully editable.
+ * ONLY if their document already exists in `users` (regular users without a `users` doc
+ * auto-fill seamlessly from their latest submitted request in `requests`).
  */
 export async function saveUserRequesterInfoInFirestore(
   email: string,
@@ -678,9 +733,12 @@ export async function saveUserRequesterInfoInFirestore(
 ): Promise<void> {
   const emailKey = normalizeEmailKey(email);
   if (!isAllowedEmail(emailKey)) return;
+  const userRef = doc(db, FIRESTORE_PATHS.users, emailKey);
   const path = `${FIRESTORE_PATHS.users}/${emailKey}`;
   try {
-    await updateDoc(doc(db, FIRESTORE_PATHS.users, emailKey), {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) return;
+    await updateDoc(userRef, {
       savedRequesterInfo: stripUndefined(requester),
       updatedAt: serverTimestamp(),
     });

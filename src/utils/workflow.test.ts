@@ -12,6 +12,8 @@ import {
   deduplicateAuthorizedAccounts,
   FALLBACK_QUICK_PRESETS,
   filterEquipmentForPicker,
+  filterPrivilegedUsers,
+  filterRequestsVisibleForRole,
   findMultiSlotStudioConflicts,
   findStudioConflict,
   formatThaiDate,
@@ -24,6 +26,7 @@ import {
   getEquipmentBorrowHistory,
   getEquipmentGroupLabel,
   getEquipmentLoansByDate,
+  getRecentRequestsForRole,
   getSignatureSizeClasses,
   getStudioLiveStatusForRoom,
   getThaiPublicHoliday,
@@ -33,6 +36,7 @@ import {
   isEquipmentOverdue,
   isEquipmentVisibleForBorrow,
   isOutsideWorkingHours,
+  isPrivilegedRole,
   isRequestCompletedOrPast,
   isSafeImageUrl,
   isSafeSignatureDataUrl,
@@ -47,6 +51,7 @@ import {
   parseTypedTime24h,
   resolveAccountByEmail,
   resolveDepartmentSelection,
+  resolveDocumentSignatoryTitles,
   resolveEffectiveRole,
   resolveEquipmentCategories,
   resolveEquipmentRequestHeadUnit,
@@ -1519,6 +1524,251 @@ test('toLocalDateTimeIso formats local date and 24-hour time accurately without 
   const iso = toLocalDateTimeIso(localDate);
   assert.equal(iso, '2026-12-18T09:05');
   assert.equal(formatThaiDateTime(iso), '18/12/2569 09:05 น.');
+});
+
+test('filterPrivilegedUsers keeps only admin, head, and staff roles (hiding regular user accounts)', () => {
+  assert.equal(isPrivilegedRole('admin'), true);
+  assert.equal(isPrivilegedRole(' HEAD '), true);
+  assert.equal(isPrivilegedRole('Staff'), true);
+  assert.equal(isPrivilegedRole('user'), false);
+  assert.equal(isPrivilegedRole('USER'), false);
+  assert.equal(isPrivilegedRole(''), false);
+  assert.equal(isPrivilegedRole(undefined), false);
+
+  const mixedUsers = [
+    { email: 'admin@srinan.ac.th', role: 'admin' },
+    { email: 'head@srinan.ac.th', role: 'Head' },
+    { email: 'staff@srinan.ac.th', role: ' staff ' },
+    { email: 'teacher1@srinan.ac.th', role: 'user' },
+    { email: 'student1@srinan.ac.th', role: 'USER' },
+    { email: 'unknown@srinan.ac.th', role: undefined },
+  ];
+  const filtered = filterPrivilegedUsers(mixedUsers);
+  assert.deepEqual(
+    filtered.map((u) => u.email),
+    ['admin@srinan.ac.th', 'head@srinan.ac.th', 'staff@srinan.ac.th']
+  );
+
+  // Regular user with no Firestore users doc still resolves cleanly to role: 'user'
+  const fallbackAccess = resolveUserAccessFromDoc({
+    email: 'student99@srinan.ac.th',
+    userDoc: null,
+  });
+  assert.equal(fallbackAccess.role, 'user');
+  assert.equal(fallbackAccess.headDepartment, undefined);
+});
+
+test('filterRequestsVisibleForRole scopes user to own requests, head to assigned unit + own, and admin to all', () => {
+  const categories = [
+    { id: 'c1', name: 'กล้องถ่ายภาพและวิดีโอ', headUnit: 'media_head' as const },
+    { id: 'c2', name: 'ระบบเสียง', headUnit: 'av_head' as const },
+  ];
+  const reqMediaOwn: EquipmentRequest = {
+    id: 'r-media-own',
+    docNumber: 'ศน.ศส.01-69/001',
+    academicYear: '2569',
+    type: 'equipment',
+    equipmentGroup: 'media_head',
+    status: 'pending_head',
+    createdAt: '2026-12-10T09:00',
+    createdByEmail: 'teacher1@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูเอ', phone: '081' },
+    purpose: 'ถ่ายภาพกิจกรรม',
+    location: 'หอประชุม',
+    borrowDateTime: '2026-12-11T08:30',
+    returnDateTime: '2026-12-11T16:00',
+    durationDays: 1,
+    items: [
+      { equipmentId: 'eq-1', equipmentCode: 'CAM-01', equipmentName: 'กล้อง', unit: 'ชุด', quantity: 1, note: '' },
+    ],
+    acceptedTerms: true,
+  };
+  const reqAvOther: EquipmentRequest = {
+    ...reqMediaOwn,
+    id: 'r-av-other',
+    docNumber: 'ศน.ศส.01-69/002',
+    equipmentGroup: 'av_head',
+    createdAt: '2026-12-11T09:00',
+    createdByEmail: 'teacher2@srinan.ac.th',
+    purpose: 'ยืมเครื่องเสียง',
+  };
+  const reqStudioMedia: StudioRequest = {
+    id: 'r-studio-media',
+    docNumber: 'ศน.ศส.02-69/001',
+    academicYear: '2569',
+    type: 'studio',
+    status: 'pending_head',
+    createdAt: '2026-12-12T09:00',
+    createdByEmail: 'teacher2@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูบี', phone: '082' },
+    activityName: 'บันทึกเทปสอน',
+    attendeeCount: 5,
+    startDateTime: '2026-12-15T09:00',
+    endDateTime: '2026-12-15T11:00',
+    coordinatorName: 'ครูบี',
+    coordinatorPhone: '082',
+  };
+  const reqAvHeadOwnMedia: EquipmentRequest = {
+    ...reqMediaOwn,
+    id: 'r-avhead-own-media',
+    docNumber: 'ศน.ศส.01-69/003',
+    equipmentGroup: 'media_head',
+    createdAt: '2026-12-13T09:00',
+    createdByEmail: 'head.av@srinan.ac.th',
+  };
+  const allReqs: ServiceRequest[] = [reqMediaOwn, reqAvOther, reqStudioMedia, reqAvHeadOwnMedia];
+
+  // Regular user sees ONLY own requests
+  const userVisible = filterRequestsVisibleForRole({
+    requests: allReqs,
+    role: 'user',
+    headUnit: 'media_head',
+    currentUserEmail: 'teacher1@srinan.ac.th',
+    inventory: sampleInventory,
+    categories,
+  });
+  assert.deepEqual(userVisible.map((r) => r.id), ['r-media-own']);
+
+  // Media head sees media equipment + media studio (excludes AV-only request)
+  const mediaHeadVisible = filterRequestsVisibleForRole({
+    requests: allReqs,
+    role: 'head',
+    headUnit: 'media_head',
+    currentUserEmail: 'head.media@srinan.ac.th',
+    inventory: sampleInventory,
+    categories,
+  });
+  assert.deepEqual(mediaHeadVisible.map((r) => r.id), [
+    'r-media-own',
+    'r-studio-media',
+    'r-avhead-own-media',
+  ]);
+
+  // AV head sees AV equipment + own submitted request (excludes other users' media/studio)
+  const avHeadVisible = filterRequestsVisibleForRole({
+    requests: allReqs,
+    role: 'head',
+    headUnit: 'av_head',
+    currentUserEmail: 'head.av@srinan.ac.th',
+    inventory: sampleInventory,
+    categories,
+  });
+  assert.deepEqual(avHeadVisible.map((r) => r.id), ['r-av-other', 'r-avhead-own-media']);
+
+  // Admin sees ALL requests
+  const adminVisible = filterRequestsVisibleForRole({
+    requests: allReqs,
+    role: 'admin',
+    headUnit: 'media_head',
+    currentUserEmail: 'admin@srinan.ac.th',
+    inventory: sampleInventory,
+    categories,
+  });
+  assert.equal(adminVisible.length, 4);
+
+  // Dashboard recent 5 requests: user gets own only, other roles keep all
+  const userRecent = getRecentRequestsForRole({
+    requests: allReqs,
+    role: 'user',
+    currentUserEmail: 'teacher1@srinan.ac.th',
+    limit: 5,
+  });
+  assert.deepEqual(userRecent.map((r) => r.id), ['r-media-own']);
+
+  const headRecent = getRecentRequestsForRole({
+    requests: allReqs,
+    role: 'head',
+    currentUserEmail: 'head.av@srinan.ac.th',
+    limit: 5,
+  });
+  assert.equal(headRecent.length, 4);
+  assert.equal(headRecent[0].id, 'r-avhead-own-media');
+});
+
+test('resolveDocumentSignatoryTitles and resolveRoleSignatory prioritize PDF signatory titles from settings', () => {
+  const pdfSettings = {
+    staffOfficerName: 'นายสมชาย โสตศิลป์',
+    staffOfficerTitle: 'นักวิชาการโสตทัศนศึกษาชำนาญการ',
+    mediaHeadName: 'นางสาวณัฐธิดา สื่อดี',
+    mediaHeadTitle: 'หัวหน้าศูนย์พัฒนาสื่อ นวัตกรรมและเทคโนโลยีทางการศึกษา',
+    avHeadName: 'นายอนุชา ใจเที่ยง',
+    avHeadTitle: 'หัวหน้างานโสตทัศนศึกษา โรงเรียนศรีน่าน',
+  };
+
+  const approvedAvRequest: EquipmentRequest = {
+    id: 'r-pdf-1',
+    docNumber: 'ศน.ศส.01-69/099',
+    academicYear: '2569',
+    type: 'equipment',
+    equipmentGroup: 'av_head',
+    status: 'returned',
+    createdAt: '2026-12-10T09:00',
+    createdByEmail: 'teacher1@srinan.ac.th',
+    requester: { type: 'teacher', fullName: 'ครูเอ', phone: '081' },
+    purpose: 'จัดกิจกรรม',
+    location: 'หอประชุม',
+    borrowDateTime: '2026-12-11T08:30',
+    returnDateTime: '2026-12-11T16:00',
+    durationDays: 1,
+    items: [
+      { equipmentId: 'eq-1', equipmentCode: 'AV-01', equipmentName: 'ไมค์', unit: 'ชุด', quantity: 1, note: '' },
+    ],
+    acceptedTerms: true,
+    staffReview: {
+      reviewedBy: 'นายสมชาย โสตศิลป์',
+      reviewedByTitle: 'ตำแหน่งเก่าจากผู้ใช้',
+      reviewedAt: '2026-12-10T10:00',
+      assignedHeadUnit: 'av_head',
+      decision: 'forwarded',
+      note: '',
+    },
+    headApproval: {
+      approvedBy: 'นายอนุชา ใจเที่ยง',
+      approverTitle: 'ตำแหน่งเก่าหัวหน้า',
+      approvedAt: '2026-12-10T11:00',
+      headUnit: 'av_head',
+      decision: 'approved',
+      comment: '',
+    },
+    returnInfo: {
+      staffCheckedBy: 'นายสมชาย โสตศิลป์',
+      staffCheckedByTitle: 'ตำแหน่งเก่าตรวจคืน',
+      staffCheckedAt: '2026-12-11T15:30',
+      headAcknowledgedBy: 'นายอนุชา ใจเที่ยง',
+      headAcknowledgedTitle: 'ตำแหน่งเก่ารับทราบ',
+      headAcknowledgedAt: '2026-12-11T16:00',
+    },
+  };
+
+  const docTitles = resolveDocumentSignatoryTitles({
+    request: approvedAvRequest,
+    settings: pdfSettings,
+  });
+  assert.equal(docTitles.staffTitle, 'นักวิชาการโสตทัศนศึกษาชำนาญการ');
+  assert.equal(docTitles.headTitle, 'หัวหน้างานโสตทัศนศึกษา โรงเรียนศรีน่าน');
+  assert.equal(docTitles.returnStaffTitle, 'นักวิชาการโสตทัศนศึกษาชำนาญการ');
+  assert.equal(docTitles.returnHeadTitle, 'หัวหน้างานโสตทัศนศึกษา โรงเรียนศรีน่าน');
+
+  // resolveRoleSignatory also uses PDF signatory title from settings even if user doc has a different title
+  const resolvedStaff = resolveRoleSignatory({
+    targetRole: 'staff',
+    users: [
+      {
+        email: 'staff@srinan.ac.th',
+        displayName: 'นายสมชาย โสตศิลป์',
+        title: 'เจ้าหน้าที่สื่อและโสตฯ',
+        role: 'staff',
+      },
+    ],
+    settings: pdfSettings,
+    actingUser: {
+      email: 'staff@srinan.ac.th',
+      name: 'นายสมชาย โสตศิลป์',
+      title: 'เจ้าหน้าที่สื่อและโสตฯ',
+      actualRole: 'staff',
+    },
+  });
+  assert.equal(resolvedStaff.title, 'นักวิชาการโสตทัศนศึกษาชำนาญการ');
 });
 
 

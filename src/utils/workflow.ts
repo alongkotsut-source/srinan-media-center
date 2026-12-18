@@ -1780,15 +1780,16 @@ export function resolveRoleSignatory(params: {
   const { targetRole, unit = 'media_head', users, settings, actingUser } = params;
 
   if (targetRole === 'staff') {
+    const configuredStaffTitle = settings.staffOfficerTitle?.trim();
     const cleanActorEmail = normalizeEmailKey(actingUser?.email);
     if (actingUser && actingUser.actualRole === 'staff' && actingUser.name.trim()) {
       const matched = users.find((u) => normalizeEmailKey(u.email) === cleanActorEmail);
       return {
         name: matched?.displayName?.trim() || actingUser.name.trim(),
         title:
+          configuredStaffTitle ||
           matched?.title?.trim() ||
           actingUser.title.trim() ||
-          settings.staffOfficerTitle ||
           'เจ้าหน้าที่สื่อและโสตทัศนศึกษา',
       };
     }
@@ -1797,16 +1798,21 @@ export function resolveRoleSignatory(params: {
       return {
         name: assignedStaff.displayName.trim(),
         title:
+          configuredStaffTitle ||
           assignedStaff.title?.trim() ||
-          settings.staffOfficerTitle ||
           'เจ้าหน้าที่สื่อและโสตทัศนศึกษา',
       };
     }
     return {
       name: settings.staffOfficerName?.trim() || actingUser?.name?.trim() || '',
-      title: settings.staffOfficerTitle?.trim() || 'เจ้าหน้าที่สื่อและโสตทัศนศึกษา',
+      title: configuredStaffTitle || 'เจ้าหน้าที่สื่อและโสตทัศนศึกษา',
     };
   }
+
+  const configuredHeadTitle =
+    unit === 'av_head' ? settings.avHeadTitle?.trim() : settings.mediaHeadTitle?.trim();
+  const fallbackHeadLabel =
+    unit === 'av_head' ? 'หัวหน้างานโสตทัศนศึกษา' : 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ';
 
   const cleanActorEmail = normalizeEmailKey(actingUser?.email);
   if (
@@ -1816,13 +1822,13 @@ export function resolveRoleSignatory(params: {
     actingUser.name.trim()
   ) {
     const matched = users.find((u) => normalizeEmailKey(u.email) === cleanActorEmail);
-    const defaultHeadTitle =
-      unit === 'av_head'
-        ? settings.avHeadTitle || 'หัวหน้างานโสตทัศนศึกษา'
-        : settings.mediaHeadTitle || 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ';
     return {
       name: matched?.displayName?.trim() || actingUser.name.trim(),
-      title: matched?.title?.trim() || actingUser.title.trim() || defaultHeadTitle,
+      title:
+        configuredHeadTitle ||
+        matched?.title?.trim() ||
+        actingUser.title.trim() ||
+        fallbackHeadLabel,
     };
   }
 
@@ -1830,23 +1836,76 @@ export function resolveRoleSignatory(params: {
     (u) => u.role === 'head' && (u.headDepartment ?? 'media_head') === unit && u.displayName?.trim()
   );
   if (assignedHead) {
-    const defaultHeadTitle =
-      unit === 'av_head'
-        ? settings.avHeadTitle || 'หัวหน้างานโสตทัศนศึกษา'
-        : settings.mediaHeadTitle || 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ';
     return {
       name: assignedHead.displayName.trim(),
-      title: assignedHead.title?.trim() || defaultHeadTitle,
+      title: configuredHeadTitle || assignedHead.title?.trim() || fallbackHeadLabel,
     };
   }
 
   const settingsName = unit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
-  const settingsTitle = unit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
   return {
     name: settingsName?.trim() || actingUser?.name?.trim() || '',
-    title:
-      settingsTitle?.trim() ||
-      (unit === 'av_head' ? 'หัวหน้างานโสตทัศนศึกษา' : 'หัวหน้างานศูนย์พัฒนาสื่อ นวัตกรรมฯ'),
+    title: configuredHeadTitle || fallbackHeadLabel,
+  };
+}
+
+/**
+ * Resolves signatory titles printed on official PDF documents (ศน.ศส.01 & ศน.ศส.02).
+ * Always prioritizes the titles configured in Settings Section 7
+ * ("รายชื่อและตำแหน่งผู้อนุมัติบนเอกสารราชการ PDF") over any historical request snapshot.
+ */
+export function resolveDocumentSignatoryTitles(params: {
+  request: ServiceRequest;
+  settings: Pick<
+    SystemSettings,
+    'staffOfficerTitle' | 'mediaHeadTitle' | 'avHeadTitle'
+  >;
+}): {
+  assignedUnit: HeadUnit;
+  staffTitle: string;
+  headTitle: string;
+  returnStaffTitle: string;
+  returnHeadTitle: string;
+} {
+  const { request, settings } = params;
+  const isEquipment = request.type === 'equipment';
+  const assignedUnit: HeadUnit =
+    request.staffReview?.assignedHeadUnit ||
+    (isEquipment ? request.equipmentGroup || 'media_head' : 'media_head');
+
+  const configuredStaffTitle = settings.staffOfficerTitle?.trim();
+  const configuredHeadTitle =
+    assignedUnit === 'av_head'
+      ? settings.avHeadTitle?.trim()
+      : settings.mediaHeadTitle?.trim();
+  const fallbackHeadTitle = getHeadUnitLabel(assignedUnit);
+
+  const staffTitle =
+    configuredStaffTitle ||
+    request.staffReview?.reviewedByTitle?.trim() ||
+    'เจ้าหน้าที่สื่อและโสตทัศนศึกษา';
+
+  const headTitle =
+    configuredHeadTitle ||
+    request.headApproval?.approverTitle?.trim() ||
+    fallbackHeadTitle;
+
+  const returnStaffTitle =
+    configuredStaffTitle ||
+    (isEquipment ? request.returnInfo?.staffCheckedByTitle?.trim() : undefined) ||
+    'เจ้าหน้าที่สื่อและโสตทัศนศึกษา';
+
+  const returnHeadTitle =
+    configuredHeadTitle ||
+    (isEquipment ? request.returnInfo?.headAcknowledgedTitle?.trim() : undefined) ||
+    headTitle;
+
+  return {
+    assignedUnit,
+    staffTitle,
+    headTitle,
+    returnStaffTitle,
+    returnHeadTitle,
   };
 }
 
@@ -2572,6 +2631,106 @@ export function computeTopUsersAnalytics(requests: ServiceRequest[]): AnalyticsD
     totalBorrowedUnits,
     totalStudioAttendees,
   };
+}
+
+export const PRIVILEGED_ROLES: readonly ('admin' | 'head' | 'staff')[] = [
+  'admin',
+  'head',
+  'staff',
+];
+
+export function isPrivilegedRole(role: unknown): role is 'admin' | 'head' | 'staff' {
+  if (typeof role !== 'string') return false;
+  const normalized = role.trim().toLowerCase();
+  return normalized === 'admin' || normalized === 'head' || normalized === 'staff';
+}
+
+export function filterPrivilegedUsers<T extends { role?: unknown }>(users: T[]): T[] {
+  return users.filter((u) => isPrivilegedRole(u.role));
+}
+
+/**
+ * Determines whether a service request should be visible in RequestsCenterView for the given role:
+ * - `admin`: sees all requests across every unit
+ * - `user`: sees ONLY requests submitted by their own email
+ * - `head`: sees ONLY requests belonging to their assigned headUnit (plus requests they personally submitted)
+ * - `staff`: handles preliminary review & return inspection across the media/AV service workflow
+ */
+export function isRequestVisibleForRole(params: {
+  request: ServiceRequest;
+  role: UserRole;
+  headUnit: HeadUnit;
+  currentUserEmail: string;
+  inventory: Pick<EquipmentItem, 'id' | 'category'>[];
+  categories: EquipmentCategoryConfig[];
+}): boolean {
+  const { request, role, headUnit, currentUserEmail, inventory, categories } = params;
+  if (role === 'admin') return true;
+
+  const cleanUserEmail = normalizeEmailKey(currentUserEmail);
+  const isOwn =
+    cleanUserEmail.length > 0 && normalizeEmailKey(request.createdByEmail) === cleanUserEmail;
+
+  if (role === 'user') {
+    return isOwn;
+  }
+
+  if (role === 'head') {
+    if (isOwn) return true;
+    const targetUnit: HeadUnit =
+      request.type === 'studio'
+        ? request.staffReview?.assignedHeadUnit || 'media_head'
+        : resolveEquipmentRequestHeadUnit(request, inventory, categories);
+    return targetUnit === headUnit;
+  }
+
+  // `staff` (เจ้าหน้าที่สื่อและโสตฯ) reviews & inspects returns for both media/AV equipment & studio requests
+  return true;
+}
+
+export function filterRequestsVisibleForRole(params: {
+  requests: ServiceRequest[];
+  role: UserRole;
+  headUnit: HeadUnit;
+  currentUserEmail: string;
+  inventory: Pick<EquipmentItem, 'id' | 'category'>[];
+  categories: EquipmentCategoryConfig[];
+}): ServiceRequest[] {
+  const { requests, role, headUnit, currentUserEmail, inventory, categories } = params;
+  return requests.filter((request) =>
+    isRequestVisibleForRole({
+      request,
+      role,
+      headUnit,
+      currentUserEmail,
+      inventory,
+      categories,
+    })
+  );
+}
+
+/**
+ * Computes the Dashboard "รายการคำร้องล่าสุด 5 ลำดับ" list:
+ * - For `user`: strictly scoped to requests submitted by `currentUserEmail`
+ * - For `staff`, `head`, `admin`: preserves all requests (unchanged)
+ */
+export function getRecentRequestsForRole(params: {
+  requests: ServiceRequest[];
+  role: UserRole;
+  currentUserEmail: string;
+  limit?: number;
+}): ServiceRequest[] {
+  const { requests, role, currentUserEmail, limit = 5 } = params;
+  const cleanEmail = normalizeEmailKey(currentUserEmail);
+  const source =
+    role === 'user'
+      ? cleanEmail
+        ? requests.filter((req) => normalizeEmailKey(req.createdByEmail) === cleanEmail)
+        : []
+      : requests;
+  return [...source]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, limit);
 }
 
 

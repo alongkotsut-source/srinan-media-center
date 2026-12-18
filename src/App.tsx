@@ -46,6 +46,7 @@ import {
   isPermissionError,
   loadCachedPublicBranding,
   normalizeEmailKey,
+  readLocalUserSignature,
   replaceRequestWithStockSync,
   resolveUserAccessFromDoc,
   saveCachedPublicBranding,
@@ -379,10 +380,10 @@ export default function App() {
 
     const initAndSubscribe = async () => {
       try {
-        // 1. Always read `doc(db, 'users', emailKey)` first:
-        //    - If document already exists (e.g. Admin pre-assigned role), immediately use its role
+        // 1. Check `doc(db, 'users', emailKey)` first:
+        //    - If document exists (admin / head / staff): read its role & headDepartment
         //      and update ONLY uid, photoURL, lastLoginAt (never overwriting role or headDepartment)
-        //    - Only if !exists(), create with role: 'user'
+        //    - If !exists(): DO NOT create a Firestore doc; use in-memory 'user' profile from firebaseUser
         const ensured = await ensureUserProfileDocument({
           uid,
           email: emailKey,
@@ -398,11 +399,11 @@ export default function App() {
         }
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
-        console.error('Failed to ensure user profile in Firestore:', err);
+        console.error('Failed to read user profile from Firestore:', err);
         if (!cancelled) {
           setProfileError(
             isPermissionError(err)
-              ? `ไม่สามารถอ่านหรือบันทึกโปรไฟล์สิทธิ์ผู้ใช้ที่ users/${emailKey} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
+              ? `ไม่สามารถอ่านโปรไฟล์สิทธิ์ผู้ใช้ที่ users/${emailKey} ได้ (permission-denied) กรุณาตรวจสอบ Firestore Security Rules`
               : `เกิดข้อผิดพลาดในการโหลดโปรไฟล์สิทธิ์ผู้ใช้จาก Firestore: ${errMsg}`
           );
           setProfileLoading(false);
@@ -412,13 +413,27 @@ export default function App() {
       if (cancelled) return;
 
       // 2. Real-time onSnapshot listener on doc(db, 'users', emailKey)
+      //    When no document exists (regular user or revoked privileged role), stay in-memory as role: 'user'.
       unsubProfile = subscribeUserProfile(
         emailKey,
         (profile) => {
           if (cancelled) return;
-          setUserProfile(profile);
-          if (profile?.headDepartment) {
-            setHeadUnit(profile.headDepartment);
+          if (profile) {
+            setUserProfile(profile);
+            if (profile.headDepartment) {
+              setHeadUnit(profile.headDepartment);
+            }
+          } else {
+            const localSig = readLocalUserSignature(emailKey);
+            setUserProfile({
+              email: emailKey,
+              uid,
+              displayName: firebaseUser.displayName?.trim() || emailKey.split('@')[0],
+              photoURL: firebaseUser.photoURL || '',
+              role: 'user',
+              signatureDataUrl: localSig.signatureDataUrl,
+              signatureSize: localSig.signatureSize,
+            });
           }
           setProfileError('');
           setProfileLoading(false);
@@ -1393,7 +1408,9 @@ export default function App() {
       await deleteUserRoleFromFirestore(emailKey);
       const nextUsers = managedUsers.filter((u) => normalizeEmailKey(u.email) !== emailKey);
       await syncUsersIntoSettings(nextUsers);
-      showToast(`ลบเอกสารสิทธิ์ของ ${emailKey} ออกจากคอลเลกชัน users เรียบร้อยแล้ว`);
+      showToast(
+        `ถอดสิทธิ์ตำแหน่งของ ${emailKey} เรียบร้อยแล้ว (ยังสามารถเข้าใช้งานในฐานะผู้ใช้งานทั่วไปได้ตามปกติ)`
+      );
       return true;
     } catch (error) {
       handleFirestoreActionError('ไม่สามารถลบสิทธิ์อีเมลออกจากคอลเลกชัน users ได้', error);

@@ -9,6 +9,7 @@ import {
   getHeadUnitLabel,
   getSignatureSizeClasses,
   getStudioSlots,
+  resolveDocumentSignatoryTitles,
   resolveSignatureRenderState,
   type SignatureRenderState,
 } from '../utils/workflow';
@@ -93,16 +94,17 @@ export function PrintPreviewModal({
   onClose,
 }: PrintPreviewModalProps) {
   const isEquipment = request.type === 'equipment';
-  const assignedUnit =
-    request.staffReview?.assignedHeadUnit ||
-    (isEquipment ? request.equipmentGroup || 'media_head' : 'media_head');
+  const {
+    assignedUnit,
+    staffTitle: staffDisplayTitle,
+    headTitle,
+    returnStaffTitle,
+    returnHeadTitle,
+  } = resolveDocumentSignatoryTitles({ request, settings });
   const defaultHeadName =
     assignedUnit === 'av_head' ? settings.avHeadName : settings.mediaHeadName;
-  const defaultHeadTitle =
-    assignedUnit === 'av_head' ? settings.avHeadTitle : settings.mediaHeadTitle;
 
   const headName = request.headApproval?.approvedBy || defaultHeadName;
-  const headTitle = request.headApproval?.approverTitle || defaultHeadTitle;
 
   const requesterSigState = resolveSignatureRenderState({
     hasActed: true,
@@ -168,17 +170,6 @@ export function PrintPreviewModal({
         currentUserSignatureSize,
       })
     : { mode: 'pending' as const, signatureSize: 'md' as const };
-
-  const staffDisplayTitle =
-    request.staffReview?.reviewedByTitle || settings.staffOfficerTitle || 'เจ้าหน้าที่สื่อและโสตฯ';
-  const returnStaffTitle =
-    (isEquipment ? request.returnInfo?.staffCheckedByTitle : undefined) ||
-    settings.staffOfficerTitle ||
-    'เจ้าหน้าที่สื่อและโสตฯ';
-  const returnHeadTitle =
-    (isEquipment ? request.returnInfo?.headAcknowledgedTitle : undefined) ||
-    headTitle ||
-    getHeadUnitLabel(assignedUnit);
 
   return (
     <motion.div

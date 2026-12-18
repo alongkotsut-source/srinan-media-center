@@ -33,6 +33,7 @@ import type {
 import {
   canDeleteRequest,
   canEditRequest,
+  filterRequestsVisibleForRole,
   findStudioConflict,
   formatThaiDate,
   formatThaiDateTime,
@@ -245,7 +246,20 @@ export function RequestsCenterView({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [typeFilter, statusFilter, searchQuery, selectedAcademicYear, pageSize]);
+  }, [typeFilter, statusFilter, searchQuery, selectedAcademicYear, pageSize, role, headUnit]);
+
+  const roleScopedRequests = useMemo(
+    () =>
+      filterRequestsVisibleForRole({
+        requests,
+        role,
+        headUnit,
+        currentUserEmail,
+        inventory,
+        categories: configuredCategories,
+      }),
+    [requests, role, headUnit, currentUserEmail, inventory, configuredCategories]
+  );
 
   const isActionableForCurrentRole = (req: ServiceRequest): boolean => {
     if (role === 'staff' || role === 'admin') {
@@ -273,7 +287,7 @@ export function RequestsCenterView({
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return [...requests]
+    return [...roleScopedRequests]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .filter((req) => {
         if (typeFilter !== 'all' && req.type !== typeFilter) return false;
@@ -300,7 +314,7 @@ export function RequestsCenterView({
         }
         return true;
       });
-  }, [requests, typeFilter, statusFilter, searchQuery, role]);
+  }, [roleScopedRequests, typeFilter, statusFilter, searchQuery, role, headUnit]);
 
   const paginated = useMemo(
     () => paginateItems(filteredRequests, currentPage, pageSize),
@@ -340,7 +354,13 @@ export function RequestsCenterView({
           </div>
           <h1 className="font-display text-2xl font-bold text-[#0F294A] mt-0.5">{headingTitle}</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            ตรวจสอบลำดับขั้นตอนการอนุมัติ ดำเนินการตามบทบาท แจ้งคืนอุปกรณ์ และพิมพ์เอกสารราชการ PDF
+            {role === 'user'
+              ? 'แสดงเฉพาะคำร้องที่ยื่นโดยบัญชีของคุณเท่านั้น สำหรับติดตามสถานะ แจ้งคืนอุปกรณ์ และพิมพ์เอกสารราชการ PDF'
+              : role === 'head'
+              ? `แสดงเฉพาะคำร้องในสายงานที่เกี่ยวข้อง (${getHeadUnitLabel(headUnit)}) เพื่อพิจารณาอนุมัติ รับทราบการคืน และพิมพ์เอกสาร PDF`
+              : role === 'staff'
+              ? 'แสดงคำร้องในสายงานตรวจสอบและตรวจรับคืนของเจ้าหน้าที่สื่อและโสตฯ พร้อมพิมพ์เอกสารราชการ PDF'
+              : 'แสดงคำร้องทั้งหมดในระบบทุกสายงาน เพื่อตรวจสอบ อนุมัติ แจ้งคืนอุปกรณ์ และพิมพ์เอกสารราชการ PDF'}
           </p>
         </div>
 

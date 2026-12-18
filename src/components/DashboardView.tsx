@@ -34,11 +34,13 @@ import {
   formatThaiDate,
   formatTimeRange,
   getEquipmentLoansByDate,
+  getRecentRequestsForRole,
   getStatusLabel,
   getStudioSlots,
   isEquipmentOverdue,
   isRequestCompletedOrPast,
   isWeekendOrHoliday,
+  normalizeEmailKey,
   parseThaiDateToIso,
   THAI_MONTHS_FULL,
   toDateKey,
@@ -219,11 +221,22 @@ export function DashboardView({
   const selectedDayStudioBookings = studioBookingsByDate.get(selectedDateKey) ?? [];
   const selectedDayEquipmentLoans = equipmentLoansByDate.get(selectedDateKey) ?? [];
 
-  const recentRequests = useMemo(() => {
-    return [...requests]
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, 5);
-  }, [requests]);
+  const ownRequestsCount = useMemo(() => {
+    const cleanEmail = isAuthenticated ? normalizeEmailKey(currentUserEmail) : '';
+    if (!cleanEmail) return 0;
+    return requests.filter((req) => normalizeEmailKey(req.createdByEmail) === cleanEmail).length;
+  }, [requests, isAuthenticated, currentUserEmail]);
+
+  const recentRequests = useMemo(
+    () =>
+      getRecentRequestsForRole({
+        requests,
+        role,
+        currentUserEmail: isAuthenticated ? currentUserEmail : '',
+        limit: 5,
+      }),
+    [requests, role, isAuthenticated, currentUserEmail]
+  );
 
   const handlePrevMonth = () => {
     if (viewMonth === 0) {
@@ -1205,7 +1218,11 @@ export function DashboardView({
               รายการคำร้องล่าสุด 5 ลำดับ
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              {selectedAcademicYear === 'all'
+              {role === 'user'
+                ? selectedAcademicYear === 'all'
+                  ? 'แสดงความเคลื่อนไหวคำร้องของคุณล่าสุด 5 รายการจากทุกปีการศึกษา (รายการที่เสร็จสิ้นหรือผ่านไปแล้วจะแสดงสีจางลง)'
+                  : `แสดงความเคลื่อนไหวคำร้องของคุณล่าสุด 5 รายการ ประจำปีการศึกษา ${selectedAcademicYear} (รายการที่เสร็จสิ้นหรือผ่านไปแล้วจะแสดงสีจางลง)`
+                : selectedAcademicYear === 'all'
                 ? 'แสดงความเคลื่อนไหวล่าสุด 5 รายการจากทุกปีการศึกษา (รายการที่เสร็จสิ้นหรือผ่านไปแล้วจะแสดงสีจางลง)'
                 : `แสดงความเคลื่อนไหวล่าสุด 5 รายการ ประจำปีการศึกษา ${selectedAcademicYear} (รายการที่เสร็จสิ้นหรือผ่านไปแล้วจะแสดงสีจางลง)`}
             </p>
@@ -1215,7 +1232,9 @@ export function DashboardView({
             onClick={() => onNavigate('requests')}
             className="text-xs font-semibold text-[#009EF7] hover:text-[#131540] whitespace-nowrap cursor-pointer"
           >
-            ดูคำร้องทั้งหมด ({requests.length})
+            {role === 'user'
+              ? `ดูคำร้องของฉันทั้งหมด (${ownRequestsCount})`
+              : `ดูคำร้องทั้งหมด (${requests.length})`}
           </button>
         </div>
 
@@ -1235,7 +1254,9 @@ export function DashboardView({
               {recentRequests.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-10 px-4 text-center text-sm text-slate-500">
-                    ยังไม่มีรายการคำร้องในปีการศึกษาที่เลือก
+                    {role === 'user'
+                      ? 'คุณยังไม่มีรายการคำร้องในปีการศึกษาที่เลือก'
+                      : 'ยังไม่มีรายการคำร้องในปีการศึกษาที่เลือก'}
                   </td>
                 </tr>
               ) : (

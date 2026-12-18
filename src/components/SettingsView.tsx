@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   CalendarDays,
@@ -36,9 +37,11 @@ import {
 } from '../services/firestoreService';
 import {
   EQUIPMENT_GROUP_LABELS,
+  filterPrivilegedUsers,
   getEquipmentGroupLabel,
   getHeadUnitLabel,
   getRoleLabel,
+  isPrivilegedRole,
   isSafeImageUrl,
   normalizeEmailKey,
   resolveEquipmentCategories,
@@ -273,12 +276,14 @@ export function SettingsView({
   const [accHeadUnit, setAccHeadUnit] = useState<HeadUnit>('media_head');
   const [accError, setAccError] = useState('');
   const [syncingAccountEmail, setSyncingAccountEmail] = useState('');
+  const [pendingRevokeUser, setPendingRevokeUser] = useState<FirestoreUserProfile | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [addingYear, setAddingYear] = useState(false);
 
   const [savedNotice, setSavedNotice] = useState(false);
 
   const normalizedCurrentAdminEmail = currentUserEmail.trim().toLowerCase();
+  const privilegedUsers = useMemo(() => filterPrivilegedUsers(usersList), [usersList]);
 
   const flashSaved = () => {
     setSavedNotice(true);
@@ -490,9 +495,13 @@ export function SettingsView({
       setAccError('กรุณากรอกอีเมลสถาบันที่ลงท้ายด้วย @srinan.ac.th เท่านั้น');
       return;
     }
-    if (usersList.some((u) => normalizeEmailKey(u.email) === emailKey)) {
+    if (!isPrivilegedRole(accRole)) {
+      setAccError('กรุณาเลือกสิทธิ์ตำแหน่งในระบบ (เจ้าหน้าที่, หัวหน้างาน หรือผู้ดูแลระบบ)');
+      return;
+    }
+    if (privilegedUsers.some((u) => normalizeEmailKey(u.email) === emailKey)) {
       setAccError(
-        `อีเมล ${emailKey} มีอยู่ในคอลเลกชัน users แล้ว (1 บัญชีมีได้เพียง 1 สิทธิ์ กรุณาแก้ไขสิทธิ์จากแถวเดิมในตารางด้านล่าง)`
+        `อีเมล ${emailKey} มีสิทธิ์ตำแหน่งอยู่ในระบบแล้ว (1 บัญชีมีได้เพียง 1 สิทธิ์ กรุณาแก้ไขสิทธิ์จากแถวเดิมในตารางด้านล่าง)`
       );
       return;
     }
@@ -529,6 +538,10 @@ export function SettingsView({
     nextHeadDepartment?: HeadUnit
   ) => {
     const emailKey = normalizeEmailKey(targetUser.email);
+    if (!isPrivilegedRole(nextRole)) {
+      setAccError('สามารถกำหนดสิทธิ์ได้เฉพาะเจ้าหน้าที่ หัวหน้างาน หรือผู้ดูแลระบบเท่านั้น');
+      return;
+    }
     if (emailKey === normalizedCurrentAdminEmail && nextRole !== 'admin') {
       setAccError('ไม่สามารถลดสิทธิ์ผู้ดูแลระบบของบัญชีที่คุณกำลังใช้งานอยู่ได้');
       return;
@@ -559,7 +572,7 @@ export function SettingsView({
   const handleRemoveAccount = async (targetUser: FirestoreUserProfile) => {
     const emailKey = normalizeEmailKey(targetUser.email);
     if (emailKey === normalizedCurrentAdminEmail) {
-      setAccError('ไม่สามารถลบบัญชีผู้ดูแลระบบที่คุณกำลังใช้งานอยู่ได้');
+      setAccError('ไม่สามารถถอดสิทธิ์ผู้ดูแลระบบของบัญชีที่คุณกำลังใช้งานอยู่ได้');
       return;
     }
 
@@ -573,6 +586,13 @@ export function SettingsView({
     } finally {
       setSyncingAccountEmail('');
     }
+  };
+
+  const handleConfirmRevokeAccount = async () => {
+    if (!pendingRevokeUser) return;
+    const target = pendingRevokeUser;
+    setPendingRevokeUser(null);
+    await handleRemoveAccount(target);
   };
 
   const handleStartEditUser = (userDoc: FirestoreUserProfile) => {
@@ -1218,12 +1238,12 @@ export function SettingsView({
                 3. จัดการสิทธิ์การใช้งานตามอีเมล (1 บัญชี = 1 สิทธิ์)
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                เมื่อเพิ่ม แก้ไข หรือลบสิทธิ์ ระบบจะอัปเดตสิทธิ์จริงไปยังฐานข้อมูลผู้ใช้งานทันที
+                จัดการเฉพาะผู้ดูแลระบบ เจ้าหน้าที่ และหัวหน้างาน (ผู้ใช้งานทั่วไปด้วยอีเมล @srinan.ac.th สามารถเข้าใช้งานได้อัตโนมัติโดยไม่ต้องเพิ่มรายชื่อ)
               </p>
             </div>
           </div>
           <span className="text-xs font-semibold text-slate-600 tabular-nums shrink-0">
-            ทั้งหมด {usersList.length} บัญชี
+            ทั้งหมด {privilegedUsers.length} บัญชี
           </span>
         </div>
 
@@ -1295,7 +1315,6 @@ export function SettingsView({
                   <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
                   <option value="head">หัวหน้างานฯ (Head)</option>
                   <option value="admin">ผู้ดูแลระบบ (Admin)</option>
-                  <option value="user">ผู้ใช้งานทั่วไป (ครู/นักเรียน)</option>
                 </select>
               </div>
             </div>
@@ -1349,14 +1368,14 @@ export function SettingsView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {usersList.length === 0 ? (
+                {privilegedUsers.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-6 px-4 text-center text-slate-500">
-                      ยังไม่มีรายการสิทธิ์ผู้ใช้งานในคอลเลกชัน users (บัญชีที่เข้าสู่ระบบใหม่โดยไม่ได้กำหนดล่วงหน้าจะได้รับสิทธิ์เป็นผู้ใช้งานทั่วไปโดยอัตโนมัติ)
+                      ยังไม่มีรายชื่อผู้ดูแลระบบ เจ้าหน้าที่ หรือหัวหน้างานในระบบ (ผู้ใช้งานทั่วไปด้วยอีเมล @srinan.ac.th สามารถเข้าใช้งานได้อัตโนมัติโดยไม่ต้องเพิ่มรายชื่อ)
                     </td>
                   </tr>
                 ) : (
-                  usersList.map((userDoc) => {
+                  privilegedUsers.map((userDoc) => {
                     const cleanEmail = normalizeEmailKey(userDoc.email);
                     const isSelfAdmin = cleanEmail === normalizedCurrentAdminEmail;
                     const isRowSyncing = syncingAccountEmail === cleanEmail;
@@ -1416,10 +1435,9 @@ export function SettingsView({
                               }
                               className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white disabled:opacity-60"
                             >
-                              <option value="user">ผู้ใช้งานทั่วไป (user)</option>
-                              <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (staff)</option>
-                              <option value="head">หัวหน้างานฯ (head)</option>
-                              <option value="admin">ผู้ดูแลระบบ (admin)</option>
+                              <option value="staff">เจ้าหน้าที่สื่อและโสตฯ (Staff)</option>
+                              <option value="head">หัวหน้างานฯ (Head)</option>
+                              <option value="admin">ผู้ดูแลระบบ (Admin)</option>
                             </select>
 
                             {userDoc.role === 'head' && (
@@ -1484,13 +1502,13 @@ export function SettingsView({
 
                             <button
                               type="button"
-                              onClick={() => handleRemoveAccount(userDoc)}
+                              onClick={() => setPendingRevokeUser(userDoc)}
                               disabled={isSelfAdmin || isRowSyncing}
-                              aria-label={`ลบบัญชี ${userDoc.displayName}`}
+                              aria-label={`ถอดสิทธิ์ตำแหน่ง ${userDoc.displayName}`}
                               title={
                                 isSelfAdmin
-                                  ? 'ไม่สามารถลบบัญชีผู้ดูแลระบบที่กำลังใช้งานอยู่ได้'
-                                  : 'ลบเอกสารสิทธิ์บัญชีนี้'
+                                  ? 'ไม่สามารถถอดสิทธิ์ผู้ดูแลระบบที่กำลังใช้งานอยู่ได้'
+                                  : 'ถอดสิทธิ์ตำแหน่งของบัญชีนี้'
                               }
                               className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-30 rounded-md cursor-pointer disabled:cursor-not-allowed"
                             >
@@ -1920,6 +1938,98 @@ export function SettingsView({
           </button>
         </div>
       </form>
+
+      {/* Confirmation Modal for Revoking a Privileged Role */}
+      <AnimatePresence>
+        {pendingRevokeUser && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px]"
+            onClick={() => setPendingRevokeUser(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="revoke-role-modal-title"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden"
+            >
+              <div className="px-5 py-4 bg-red-50/70 border-b border-red-100 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0 mt-0.5">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="revoke-role-modal-title"
+                      className="font-display text-sm font-bold text-slate-900"
+                    >
+                      ยืนยันการถอดสิทธิ์ตำแหน่ง
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      การดำเนินการนี้จะลบเอกสารสิทธิ์ออกจากคอลเลกชัน users
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingRevokeUser(null)}
+                  aria-label="ปิดหน้าต่างยืนยัน"
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <p className="text-xs leading-relaxed text-slate-700">
+                  ต้องการถอดสิทธิ์ตำแหน่งของบัญชีนี้หรือไม่? (บัญชียังสามารถล็อกอินเข้าใช้งานในฐานะผู้ใช้งานทั่วไปได้ตามปกติ)
+                </p>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs">
+                  <div className="font-semibold text-slate-900">
+                    {pendingRevokeUser.displayName}
+                  </div>
+                  <div className="text-[#0F294A] font-medium">
+                    {normalizeEmailKey(pendingRevokeUser.email)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    สิทธิ์ปัจจุบัน: {getRoleLabel(pendingRevokeUser.role)}
+                    {pendingRevokeUser.role === 'head' && pendingRevokeUser.headDepartment
+                      ? ` · ${getHeadUnitLabel(pendingRevokeUser.headDepartment)}`
+                      : ''}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPendingRevokeUser(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmRevokeAccount()}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 active:scale-[0.98] rounded-xl transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>ยืนยันถอดสิทธิ์</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
